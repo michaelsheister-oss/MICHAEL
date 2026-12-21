@@ -33,6 +33,18 @@
     padding: 0;
     overflow: hidden;
     background-color: #090b12;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  canvas,
+  button {
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
   }
 }
 
@@ -199,20 +211,13 @@
     font-size: 24px !important;
   }
 
-  .landscape-compact-controls {
-    transform-origin: bottom center;
-    padding-bottom: max(6px, env(safe-area-inset-bottom)) !important;
-    padding-left: max(12px, env(safe-area-inset-left)) !important;
-    padding-right: max(12px, env(safe-area-inset-right)) !important;
-  }
-
   .landscape-compact-dpad {
-    transform: scale(0.78);
+    transform: scale(0.84);
     transform-origin: bottom left;
   }
 
   .landscape-compact-actions {
-    transform: scale(0.78);
+    transform: scale(0.84);
     transform-origin: bottom right;
   }
 }

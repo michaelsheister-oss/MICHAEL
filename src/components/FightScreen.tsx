@@ -314,7 +314,7 @@ export const FightScreen: React.FC<FightScreenProps> = ({
   const formatWins = (n: number) => String(n).padStart(2, '0');
 
   return (
-    <div className="relative w-full h-full bg-[#090d16] flex flex-col overflow-hidden">
+    <div className="relative w-full h-full bg-[#090d16] flex flex-col overflow-hidden touch-none select-none">
       {/* TOP DARK SPECIALS BAR (exact top strip from all 3 fight reference mockups!) */}
       <div className="relative z-30 flex items-center justify-between gap-2 bg-[#0a0f1c] border-b-2 border-black px-2 sm:px-4 py-1 shrink-0">
         <div className="flex-1 min-w-0 text-center">
