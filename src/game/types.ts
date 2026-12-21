@@ -1,0 +1,196 @@
+export type FighterId = 'lucas' | 'vinicius' | 'samuel' | 'paulo' | 'michael';
+
+export type FighterState =
+  | 'idle'
+  | 'walk'
+  | 'jump'
+  | 'crouch'
+  | 'punch'
+  | 'kick'
+  | 'block'
+  | 'hurt'
+  | 'ko'
+  | 'victory'
+  | 'special';
+
+export interface FighterConfig {
+  id: FighterId;
+  name: string;
+  nickname: string;
+  pow: number; // 1-5
+  spd: number; // 1-5
+  def: number; // 1-5
+  specialName: string;
+  specialShort: string;
+  specialBanner: string;
+  specialDesc: string;
+  accentColor: string;
+  portraitBg: string;
+  moveSpeed: number;
+  jumpForce: number;
+  punchDamage: number;
+  kickDamage: number;
+  defenseFactor: number; // damage multiplier (lower = tougher)
+  width: number;
+  height: number;
+  muscular?: boolean;
+}
+
+export interface InputState {
+  left: boolean;
+  right: boolean;
+  up: boolean;
+  down: boolean;
+  punch: boolean;
+  kick: boolean;
+  jump: boolean;
+  special: boolean;
+}
+
+export interface FighterRuntime {
+  slot: 1 | 2;
+  id: FighterId;
+  config: FighterConfig;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  facing: 1 | -1; // 1 = right, -1 = left
+  hp: number;
+  maxHp: number;
+  displayHp: number; // trailing damage bar
+  special: number; // 0..100
+  state: FighterState;
+  stateTimer: number;
+  stateDuration: number;
+  animTime: number;
+  hasHitCurrentAttack: boolean;
+  invulnerableTimer: number;
+  superModeTimer: number; // Michael's golden unstoppable Super Mode
+  superPunchCooldown: number;
+  redStarShirtActive: boolean; // Paulo switches to red shirt with yellow star on Special
+  headScale: number; // Samuel's giant headbutt scale (1.0 -> 2.7)
+  specialPhase: number; // multi-stage special animations
+  specialFiredCount: number;
+  comboCount: number;
+  comboTimer: number;
+  hitFlash: number;
+  isGrounded: boolean;
+  isBlocking: boolean;
+  wins: number;
+  stats: {
+    hitsLanded: number;
+    specialsUsed: number;
+    blocks: number;
+  };
+}
+
+export type ProjectileKind = 'peteca_meteor' | 'peteca_explosion';
+
+export interface Projectile {
+  id: number;
+  ownerSlot: 1 | 2;
+  kind: ProjectileKind;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  width: number;
+  height: number;
+  damage: number;
+  facing: 1 | -1;
+  rotation: number;
+  life: number;
+  active: boolean;
+  hitAlready: boolean;
+}
+
+export interface AssistEntity {
+  id: number;
+  ownerSlot: 1 | 2;
+  kind: 'lula' | 'fish_wave';
+  x: number;
+  y: number;
+  vx: number;
+  facing: 1 | -1;
+  phase: 'enter' | 'flurry' | 'exit';
+  timer: number;
+  punchTimer: number;
+  hitsRemaining: number;
+  animTime: number;
+  active: boolean;
+}
+
+export interface Particle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  color: string;
+  life: number;
+  maxLife: number;
+  gravity: number;
+}
+
+export interface ComicPopup {
+  id: number;
+  text: string;
+  x: number;
+  y: number;
+  vy: number;
+  color: string;
+  outlineColor: string;
+  scale: number;
+  life: number;
+  maxLife: number;
+}
+
+export type MatchPhase = 'intro' | 'fighting' | 'round_over' | 'match_over';
+
+export interface HudSnapshot {
+  phase: MatchPhase;
+  round: number;
+  timer: number;
+  announcement: string;
+  specialBanner: string;
+  specialBannerSlot: 1 | 2 | null;
+  superShout: string;
+  superShoutSlot: 1 | 2 | null;
+  p1: {
+    id: FighterId;
+    name: string;
+    hp: number;
+    maxHp: number;
+    displayHp: number;
+    special: number;
+    specialReady: boolean;
+    specialShort: string;
+    superMode: boolean;
+    redStarShirt: boolean;
+    wins: number;
+    combo: number;
+  };
+  p2: {
+    id: FighterId;
+    name: string;
+    hp: number;
+    maxHp: number;
+    displayHp: number;
+    special: number;
+    specialReady: boolean;
+    specialShort: string;
+    superMode: boolean;
+    redStarShirt: boolean;
+    wins: number;
+    combo: number;
+  };
+  winnerSlot: 1 | 2 | null;
+  matchStats?: {
+    p1Hits: number;
+    p1Specials: number;
+    p2Hits: number;
+    p2Specials: number;
+    roundsPlayed: number;
+  };
+}

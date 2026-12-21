@@ -1,0 +1,678 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Maximize2, Minimize2, Pause, Play, RotateCcw, Users, Volume2, VolumeX } from 'lucide-react';
+import { retroAudio } from '../game/audio';
+import { createEmptyInput, FightEngine } from '../game/engine';
+import { STAGE_H, STAGE_W } from '../game/pixelArt';
+import { FighterId, HudSnapshot, InputState } from '../game/types';
+import { FighterPortrait } from './FighterPortrait';
+import { TouchControls } from './TouchControls';
+
+interface FightScreenProps {
+  p1Id: FighterId;
+  p2Id: FighterId;
+  muted: boolean;
+  onToggleMute: () => void;
+  onBackToSelect: () => void;
+}
+
+const HP_SEGMENTS = 18;
+const SPECIAL_SEGMENTS = 8;
+
+/**
+ * Arcade Segmented HP bar matching the exact green-to-yellow transition
+ * inside a double-rimmed silver/black bezel from the reference images!
+ */
+const SegmentedHpBar: React.FC<{
+  hp: number;
+  displayHp: number;
+  maxHp: number;
+  mirrored?: boolean;
+}> = ({ hp, displayHp, maxHp, mirrored = false }) => {
+  const hpPct = Math.max(0, Math.min(100, (hp / maxHp) * 100));
+  const trailPct = Math.max(0, Math.min(100, (displayHp / maxHp) * 100));
+  const filledSegs = Math.ceil((hpPct / 100) * HP_SEGMENTS);
+  const trailSegs = Math.ceil((trailPct / 100) * HP_SEGMENTS);
+
+  const segments = Array.from({ length: HP_SEGMENTS }, (_, i) => {
+    // For P1: left is full green, right edge toward timer turns bright yellow.
+    // For P2 (mirrored): left edge toward timer is bright yellow, green fills right, empty slots on outer right.
+    const logicalIdx = mirrored ? i : i;
+    const isFilled = mirrored
+      ? logicalIdx < filledSegs
+      : logicalIdx < filledSegs;
+    const isTrail = !isFilled && logicalIdx < trailSegs;
+
+    let colorClass = 'bg-slate-800/90';
+    if (isFilled) {
+      if (hpPct <= 22) {
+        colorClass = 'bg-gradient-to-b from-red-400 to-red-600';
+      } else if (mirrored) {
+        colorClass =
+          logicalIdx < 7
+            ? 'bg-gradient-to-b from-yellow-200 via-yellow-400 to-amber-500'
+            : 'bg-gradient-to-b from-lime-300 via-emerald-500 to-green-700';
+      } else {
+        colorClass =
+          logicalIdx >= HP_SEGMENTS - 7
+            ? 'bg-gradient-to-b from-yellow-200 via-yellow-400 to-amber-500'
+            : 'bg-gradient-to-b from-lime-300 via-emerald-500 to-green-700';
+      }
+    } else if (isTrail) {
+      colorClass = 'bg-red-700';
+    }
+
+    return (
+      <div
+        key={i}
+        className={`flex-1 h-full border-r border-black/85 last:border-r-0 ${colorClass}`}
+      />
+    );
+  });
+
+  return (
+    <div className="w-full h-3.5 sm:h-5 bg-slate-900 border-2 border-black outline outline-1 outline-slate-200 p-[1px] shadow-[0_3px_0_#000]">
+      <div className="w-full h-full flex bg-slate-950">{segments}</div>
+    </div>
+  );
+};
+
+const SegmentedSpecialBar: React.FC<{
+  fighterId: FighterId;
+  special: number;
+  ready: boolean;
+  superMode: boolean;
+  mirrored?: boolean;
+}> = ({ fighterId, special, ready, superMode, mirrored = false }) => {
+  const filled = Math.floor((special / 100) * SPECIAL_SEGMENTS);
+  const isBlueTheme = fighterId === 'vinicius';
+  const isGoldTheme = fighterId === 'michael';
+
+  const segs = Array.from({ length: SPECIAL_SEGMENTS }, (_, i) => {
+    const idx = mirrored ? i : i;
+    const active = superMode || idx < filled;
+    let col = 'bg-slate-900/90';
+    if (active) {
+      if (superMode || isGoldTheme) {
+        col = 'bg-gradient-to-b from-yellow-200 via-amber-400 to-orange-500';
+      } else if (isBlueTheme) {
+        col = 'bg-gradient-to-b from-sky-200 via-sky-400 to-blue-600';
+      } else {
+        col =
+          idx >= 6
+            ? 'bg-gradient-to-b from-yellow-300 to-amber-500'
+            : idx >= 3
+              ? 'bg-gradient-to-b from-orange-400 to-orange-600'
+              : 'bg-gradient-to-b from-red-400 to-red-700';
+      }
+    }
+    return (
+      <div
+        key={i}
+        className={`flex-1 h-full border-r border-black/85 last:border-r-0 ${col}`}
+      />
+    );
+  });
+
+  return (
+    <div
+      className={`h-2.5 sm:h-4 w-20 sm:w-32 bg-slate-950 border-2 border-black outline outline-1 p-[1px] shadow-[0_2px_0_#000] ${
+        ready || superMode ? 'outline-yellow-300' : 'outline-slate-300'
+      }`}
+    >
+      <div className="w-full h-full flex">{segs}</div>
+    </div>
+  );
+};
+
+function getSpecialHudLabel(id: FighterId, ready: boolean, superMode: boolean): string {
+  if (superMode) return 'SUPER MODE!';
+  if (id === 'paulo') return ready ? 'ESPECIAL: LULA PT!' : 'ESPECIAL: LULA';
+  if (id === 'lucas') return ready ? 'METEORO DE PETECA!' : 'METEORO DE PETECA';
+  if (id === 'vinicius') return ready ? 'ESPECIAL: ONDA PEIXE!' : 'ESPECIAL: ONDA PEIXE';
+  if (id === 'samuel') return ready ? 'ESPECIAL: CABEÇADA!' : 'ESPECIAL: CABEÇA';
+  return ready ? 'SUPER MODE READY!' : 'SUPER MODE';
+}
+
+export const FightScreen: React.FC<FightScreenProps> = ({
+  p1Id,
+  p2Id,
+  muted,
+  onToggleMute,
+  onBackToSelect,
+}) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const engineRef = useRef<FightEngine | null>(null);
+  const touchInputRef = useRef<InputState>(createEmptyInput());
+  const keyInputRef = useRef<InputState>(createEmptyInput());
+  const [paused, setPaused] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const pausedRef = useRef(false);
+
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  const handleToggleFullscreen = () => {
+    retroAudio.unlock();
+    try {
+      if (!document.fullscreenElement) {
+        void document.documentElement.requestFullscreen?.();
+      } else {
+        void document.exitFullscreen?.();
+      }
+    } catch {
+      // ignore if browser doesn't support fullscreen API (e.g., iOS Safari)
+    }
+  };
+
+  const [hud, setHud] = useState<HudSnapshot>(() => {
+    const initEngine = new FightEngine(p1Id, p2Id);
+    engineRef.current = initEngine;
+    return initEngine.getHudSnapshot();
+  });
+
+  useEffect(() => {
+    pausedRef.current = paused;
+    if (paused) {
+      retroAudio.stopBgm(false);
+    } else if (
+      engineRef.current &&
+      (engineRef.current.phase === 'intro' || engineRef.current.phase === 'fighting')
+    ) {
+      retroAudio.startBgm('fight');
+    }
+  }, [paused]);
+
+  useEffect(() => {
+    retroAudio.setBgmTension(false);
+    retroAudio.startBgm('fight', true);
+    return () => {
+      retroAudio.setBgmTension(false);
+      retroAudio.stopBgm(true);
+      retroAudio.stopSpeech();
+    };
+  }, []);
+
+  useEffect(() => {
+    const mapKey = (code: string, key: string): keyof InputState | null => {
+      const k = key.toLowerCase();
+      if (code === 'ArrowLeft' || k === 'a') return 'left';
+      if (code === 'ArrowRight' || k === 'd') return 'right';
+      if (code === 'ArrowUp' || k === 'w') return 'up';
+      if (code === 'ArrowDown' || k === 's') return 'down';
+      if (k === 'j' || k === 'z') return 'punch';
+      if (k === 'k' || k === 'x') return 'kick';
+      if (code === 'Space') return 'jump';
+      if (k === 'l' || k === 'c' || code === 'ShiftLeft' || code === 'ShiftRight') return 'special';
+      return null;
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' || e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        setPaused((p) => !p);
+        return;
+      }
+      const action = mapKey(e.code, e.key);
+      if (action) {
+        e.preventDefault();
+        retroAudio.unlock();
+        keyInputRef.current[action] = true;
+      }
+    };
+
+    const handleKeyUp = (e: KeyboardEvent) => {
+      const action = mapKey(e.code, e.key);
+      if (action) {
+        keyInputRef.current[action] = false;
+      }
+    };
+
+    const handleBlur = () => {
+      keyInputRef.current = createEmptyInput();
+      touchInputRef.current = createEmptyInput();
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', handleBlur);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', handleBlur);
+    };
+  }, []);
+
+  const handleTouchChange = useCallback((action: keyof InputState, pressed: boolean) => {
+    retroAudio.unlock();
+    touchInputRef.current[action] = pressed;
+  }, []);
+
+  useEffect(() => {
+    let rafId = 0;
+    let lastTime = performance.now();
+    let hudSyncAccum = 0;
+
+    const frame = (now: number) => {
+      const dt = Math.max(0, Math.min(0.05, (now - lastTime) / 1000));
+      lastTime = now;
+
+      const engine = engineRef.current;
+      const canvas = canvasRef.current;
+
+      if (engine && canvas) {
+        if (!pausedRef.current) {
+          const mergedInput: InputState = {
+            left: keyInputRef.current.left || touchInputRef.current.left,
+            right: keyInputRef.current.right || touchInputRef.current.right,
+            up: keyInputRef.current.up || touchInputRef.current.up,
+            down: keyInputRef.current.down || touchInputRef.current.down,
+            punch: keyInputRef.current.punch || touchInputRef.current.punch,
+            kick: keyInputRef.current.kick || touchInputRef.current.kick,
+            jump: keyInputRef.current.jump || touchInputRef.current.jump,
+            special: keyInputRef.current.special || touchInputRef.current.special,
+          };
+          engine.update(dt, mergedInput);
+        }
+
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          engine.render(ctx);
+        }
+
+        hudSyncAccum += dt;
+        if (hudSyncAccum >= 0.05) {
+          hudSyncAccum = 0;
+          setHud(engine.getHudSnapshot());
+        }
+      }
+
+      rafId = requestAnimationFrame(frame);
+    };
+
+    rafId = requestAnimationFrame(frame);
+    return () => cancelAnimationFrame(rafId);
+  }, []);
+
+  const handleRestartMatch = () => {
+    retroAudio.unlock();
+    retroAudio.stopBgm(true);
+    retroAudio.setBgmTension(false);
+    retroAudio.playMenuConfirm();
+    engineRef.current?.restartMatch();
+    setPaused(false);
+    if (engineRef.current) {
+      setHud(engineRef.current.getHudSnapshot());
+    }
+    retroAudio.startBgm('fight', true);
+  };
+
+  const formatWins = (n: number) => String(n).padStart(2, '0');
+
+  return (
+    <div className="relative w-full h-full bg-[#090d16] flex flex-col overflow-hidden">
+      {/* TOP DARK SPECIALS BAR (exact top strip from all 3 fight reference mockups!) */}
+      <div className="relative z-30 flex items-center justify-between gap-2 bg-[#0a0f1c] border-b-2 border-black px-2 sm:px-4 py-1 shrink-0">
+        <div className="flex-1 min-w-0 text-center">
+          <p className="font-pixel text-[6.5px] sm:text-[8.5px] tracking-wide truncate">
+            <span className="text-amber-300">ESPECIAIS:</span>{' '}
+            <span className="text-white">LUCAS [METEORO DE PETECA]</span>
+            <span className="text-amber-300 mx-1">•</span>
+            <span className="text-white">VINICIUS [ONDA PEIXE]</span>
+            <span className="text-amber-300 mx-1">•</span>
+            <span className="text-white">SAMUEL [CABEÇADA GIGANTE]</span>
+            <span className="text-amber-300 mx-1">•</span>
+            <span className="text-white">PAULO [ASSIST: LULA PT!]</span>
+            <span className="text-amber-300 mx-1">•</span>
+            <span className="text-white">MICHAEL [FÚRIA FISICULTURISTA]</span>
+          </p>
+        </div>
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => setPaused((p) => !p)}
+            className="flex items-center justify-center w-5 h-5 sm:w-6 sm:h-6 bg-slate-800 border border-slate-500 text-white hover:bg-slate-700 cursor-pointer"
+            title="Pausar (P / Esc)"
+            aria-label="Pausar jogo"
+          >
+            {paused ? <Play className="w-3 h-3" /> : <Pause className="w-3 h-3" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              retroAudio.unlock();
+              onToggleMute();
+            }}
+            className="flex items-center justify-center w-5 h-5 sm:w-6 sm:h-6 bg-slate-800 border border-slate-500 text-amber-300 hover:bg-slate-700 cursor-pointer"
+            title={muted ? 'Ativar som' : 'Silenciar som'}
+            aria-label={muted ? 'Ativar som' : 'Silenciar som'}
+          >
+            {muted ? <VolumeX className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />}
+          </button>
+          <button
+            type="button"
+            onClick={handleToggleFullscreen}
+            className="flex items-center justify-center w-5 h-5 sm:w-6 sm:h-6 bg-slate-800 border border-slate-500 text-sky-300 hover:bg-slate-700 cursor-pointer"
+            title={isFullscreen ? 'Sair da tela cheia' : 'Tela cheia'}
+            aria-label={isFullscreen ? 'Sair da tela cheia' : 'Tela cheia'}
+          >
+            {isFullscreen ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
+          </button>
+        </div>
+      </div>
+
+      {/* MAIN FULLSCREEN ARENA WRAPPER */}
+      <div className="relative flex-1 min-h-0 w-full flex items-center justify-center bg-[#090d16] overflow-hidden">
+        {/* Crisp 480x270 16:9 Pixel Canvas — scales cleanly to ANY phone aspect ratio on rotation! */}
+        <canvas
+          ref={canvasRef}
+          width={STAGE_W}
+          height={STAGE_H}
+          className="pixel-canvas w-full h-full object-contain"
+        />
+
+        {/* ARCADE TOP HUD OVERLAY (exact proportions of the 3 reference fight images!) */}
+        <div className="pointer-events-none absolute inset-x-0 top-0 z-20 px-2.5 sm:px-6 pt-1.5 sm:pt-3">
+          <div className="max-w-7xl mx-auto grid grid-cols-[1fr_auto_1fr] items-start gap-2 sm:gap-5">
+            {/* PLAYER 1 HUD (LEFT) */}
+            <div className="flex items-start gap-2 sm:gap-3 min-w-0">
+              {/* Square Pixel Portrait Box */}
+              <div className="landscape-compact-hud-portrait w-12 h-12 sm:w-20 sm:h-20 shrink-0 rounded-[4px] border-[3px] border-white outline outline-2 outline-black shadow-[0_4px_0_#000] bg-slate-900 overflow-hidden">
+                <FighterPortrait
+                  id={hud.p1.id}
+                  className="w-full h-full"
+                  redStarOverride={hud.p1.redStarShirt}
+                />
+              </div>
+
+              <div className="flex-1 min-w-0">
+                <div className="font-pixel text-[11px] sm:text-base text-white pixel-text-shadow leading-none mb-1 truncate">
+                  {hud.p1.name}
+                </div>
+
+                <SegmentedHpBar
+                  hp={hud.p1.hp}
+                  displayHp={hud.p1.displayHp}
+                  maxHp={hud.p1.maxHp}
+                />
+
+                {/* Inline Special Label + Bar */}
+                <div className="mt-1 sm:mt-1.5 flex items-center gap-1.5 sm:gap-2">
+                  <span
+                    className={`font-pixel text-[7px] sm:text-[10px] pixel-text-shadow whitespace-nowrap ${
+                      hud.p1.id === 'vinicius'
+                        ? 'text-sky-300'
+                        : hud.p1.specialReady || hud.p1.superMode
+                          ? 'text-yellow-300 animate-arcade-blink'
+                          : 'text-amber-300'
+                    }`}
+                  >
+                    {getSpecialHudLabel(hud.p1.id, hud.p1.specialReady, hud.p1.superMode)}
+                  </span>
+                  <SegmentedSpecialBar
+                    fighterId={hud.p1.id}
+                    special={hud.p1.special}
+                    ready={hud.p1.specialReady}
+                    superMode={hud.p1.superMode}
+                  />
+                </div>
+
+                {/* WINS Counter directly below Special row (matching mockup!) */}
+                <div className="mt-0.5 sm:mt-1 flex items-center gap-3">
+                  <span className="font-pixel text-[8px] sm:text-[11px] text-white pixel-text-shadow whitespace-nowrap">
+                    WINS: {formatWins(hud.p1.wins)}
+                  </span>
+                  {hud.p1.combo >= 2 && (
+                    <span className="font-pixel text-[8px] sm:text-[11px] text-yellow-300 pixel-text-shadow">
+                      {hud.p1.combo} HITS!
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* CENTER 99 TIMER + ROUND 1 + FIGHT! (exact reference lockup!) */}
+            <div className="flex flex-col items-center shrink-0 -mt-0.5">
+              <div className="landscape-compact-timer font-pixel text-2xl sm:text-5xl text-transparent bg-clip-text bg-gradient-to-b from-yellow-200 via-amber-400 to-orange-500 drop-shadow-[0_3px_0_#000] leading-none tabular-nums">
+                {String(hud.timer).padStart(2, '0')}
+              </div>
+              <div className="mt-0.5 font-pixel text-[8px] sm:text-[11px] text-white pixel-text-shadow whitespace-nowrap">
+                ROUND {hud.round}
+              </div>
+              {hud.announcement && hud.phase !== 'match_over' && (
+                <div className="mt-0.5 sm:mt-1 font-pixel text-sm sm:text-2xl text-amber-300 pixel-text-shadow-lg tracking-wider whitespace-nowrap">
+                  {hud.announcement}
+                </div>
+              )}
+            </div>
+
+            {/* PLAYER 2 / CPU HUD (RIGHT - MIRRORED) */}
+            <div className="flex flex-row-reverse items-start gap-2 sm:gap-3 min-w-0">
+              <div className="landscape-compact-hud-portrait w-12 h-12 sm:w-20 sm:h-20 shrink-0 rounded-[4px] border-[3px] border-white outline outline-2 outline-black shadow-[0_4px_0_#000] bg-slate-900 overflow-hidden">
+                <FighterPortrait
+                  id={hud.p2.id}
+                  className="w-full h-full"
+                  redStarOverride={hud.p2.redStarShirt}
+                  mirrored
+                />
+              </div>
+
+              <div className="flex-1 min-w-0">
+                <div className="font-pixel text-[11px] sm:text-base text-white pixel-text-shadow leading-none mb-1 text-right truncate">
+                  {hud.p2.name}
+                </div>
+
+                <SegmentedHpBar
+                  hp={hud.p2.hp}
+                  displayHp={hud.p2.displayHp}
+                  maxHp={hud.p2.maxHp}
+                  mirrored
+                />
+
+                <div className="mt-1 sm:mt-1.5 flex flex-row-reverse items-center gap-1.5 sm:gap-2">
+                  <SegmentedSpecialBar
+                    fighterId={hud.p2.id}
+                    special={hud.p2.special}
+                    ready={hud.p2.specialReady}
+                    superMode={hud.p2.superMode}
+                    mirrored
+                  />
+                  <span
+                    className={`font-pixel text-[7px] sm:text-[10px] pixel-text-shadow whitespace-nowrap ${
+                      hud.p2.id === 'vinicius'
+                        ? 'text-sky-300'
+                        : hud.p2.specialReady || hud.p2.superMode
+                          ? 'text-yellow-300 animate-arcade-blink'
+                          : 'text-amber-300'
+                    }`}
+                  >
+                    {getSpecialHudLabel(hud.p2.id, hud.p2.specialReady, hud.p2.superMode)}
+                  </span>
+                </div>
+
+                <div className="mt-0.5 sm:mt-1 flex flex-row-reverse items-center gap-3">
+                  <span className="font-pixel text-[8px] sm:text-[11px] text-white pixel-text-shadow whitespace-nowrap">
+                    WINS: {formatWins(hud.p2.wins)}
+                  </span>
+                  {hud.p2.combo >= 2 && (
+                    <span className="font-pixel text-[8px] sm:text-[11px] text-sky-300 pixel-text-shadow">
+                      {hud.p2.combo} HITS!
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* GIANT HERO SPECIAL SHOUT BANNER (1.0s center-screen pixel shout with shake + black/yellow/red arcade outline!) */}
+        {hud.superShout && hud.phase === 'fighting' ? (
+          <div className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center px-4 pb-6">
+            <div className="animate-shout-shake flex flex-col items-center text-center">
+              {hud.specialBanner && (
+                <span className="font-pixel text-[9px] sm:text-sm text-amber-200 pixel-text-shadow-lg tracking-wider mb-1">
+                  {hud.specialBanner}
+                </span>
+              )}
+              <span className="font-pixel text-xl sm:text-4xl md:text-5xl text-yellow-300 super-shout-shadow tracking-wider leading-tight">
+                {hud.superShout}
+              </span>
+            </div>
+          </div>
+        ) : (
+          hud.specialBanner &&
+          hud.phase === 'fighting' && (
+            <div className="pointer-events-none absolute inset-x-0 top-[29%] sm:top-[27%] z-20 flex justify-center px-4">
+              <div className="flex flex-col items-center -rotate-3 text-center">
+                <span className="font-pixel text-[10px] sm:text-base text-yellow-300 pixel-text-shadow-lg leading-tight">
+                  ESPECIAL:
+                </span>
+                <span className="font-pixel text-xs sm:text-2xl text-white pixel-text-shadow-lg leading-tight mt-0.5">
+                  {hud.specialBanner.replace(/^ESPECIAL:\s*/i, '')}
+                </span>
+              </div>
+            </div>
+          )
+        )}
+
+        {/* BOTTOM VIEWFINDER CORNER BRACKETS + STAGE 1: RUA LAMBARI + LAMBARI FIGHTERS */}
+        <div className="pointer-events-none absolute bottom-2 left-3 w-5 h-5 border-b-2 border-l-2 border-white/75 z-10" />
+        <div className="pointer-events-none absolute bottom-2 right-3 w-5 h-5 border-b-2 border-r-2 border-white/75 z-10" />
+        <div className="pointer-events-none absolute bottom-1.5 sm:bottom-3 inset-x-0 z-10 flex flex-col items-center leading-tight">
+          <span className="font-pixel text-[8.5px] sm:text-sm text-white pixel-text-shadow tracking-wider">
+            STAGE 1: RUA LAMBARI
+          </span>
+          <span className="font-pixel text-[6px] sm:text-[8px] text-amber-300/95 pixel-text-shadow tracking-widest mt-0.5">
+            LAMBARI FIGHTERS
+          </span>
+        </div>
+
+        {/* MULTI-TOUCH CONTROLS OVERLAY */}
+        <TouchControls
+          onInputChange={handleTouchChange}
+          specialReady={hud.p1.specialReady}
+          specialPercent={hud.p1.special}
+          disabled={paused || hud.phase !== 'fighting'}
+        />
+
+        {/* PAUSE MODAL */}
+        {paused && hud.phase !== 'match_over' && (
+          <div className="absolute inset-0 z-40 bg-black/75 flex items-center justify-center p-4">
+            <div className="w-full max-w-sm bg-slate-900 border-4 border-amber-400 p-5 text-center pixel-box">
+              <h2 className="font-pixel text-xl text-amber-300 pixel-text-shadow mb-3">
+                PAUSADO
+              </h2>
+              <p className="font-pixel-compact text-xs text-slate-300 mb-4 leading-relaxed">
+                PC: WASD/Setas · J/Z Soco · K/X Chute · Espaço Pulo · L/C Especial. Segure TRÁS para defender!
+              </p>
+              <div className="flex flex-col gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setPaused(false)}
+                  className="flex items-center justify-center gap-2 py-2.5 px-4 bg-emerald-500 border-2 border-black font-pixel text-xs text-black hover:brightness-110 cursor-pointer"
+                >
+                  <Play className="w-4 h-4" />
+                  CONTINUAR
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRestartMatch}
+                  className="flex items-center justify-center gap-2 py-2.5 px-4 bg-amber-400 border-2 border-black font-pixel text-xs text-black hover:brightness-110 cursor-pointer"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  REINICIAR LUTA
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    retroAudio.stopBgm();
+                    onBackToSelect();
+                  }}
+                  className="flex items-center justify-center gap-2 py-2.5 px-4 bg-slate-700 border-2 border-black font-pixel text-xs text-white hover:bg-slate-600 cursor-pointer"
+                >
+                  <Users className="w-4 h-4" />
+                  TROCAR LUTADOR
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* VICTORY / DEFEAT MATCH OVER MODAL */}
+        {hud.phase === 'match_over' && hud.winnerSlot && (
+          <div className="absolute inset-0 z-40 bg-black/80 flex items-center justify-center p-4">
+            <div
+              className={`w-full max-w-md border-4 p-4 sm:p-6 text-center pixel-box ${
+                hud.winnerSlot === 1
+                  ? 'bg-gradient-to-b from-slate-900 to-amber-950/90 border-amber-400'
+                  : 'bg-gradient-to-b from-slate-900 to-red-950/90 border-red-500'
+              }`}
+            >
+              <div
+                className={`font-pixel text-xl sm:text-3xl pixel-text-shadow-lg mb-2 ${
+                  hud.winnerSlot === 1 ? 'text-amber-300' : 'text-red-400'
+                }`}
+              >
+                {hud.winnerSlot === 1 ? 'VITÓRIA!' : 'DERROTA!'}
+              </div>
+
+              <div className="flex items-center justify-center gap-4 my-3">
+                <div className="w-16 h-16 sm:w-20 sm:h-20 border-[3px] border-white outline outline-2 outline-black shadow-[0_4px_0_#000] overflow-hidden shrink-0">
+                  <FighterPortrait
+                    id={hud.winnerSlot === 1 ? hud.p1.id : hud.p2.id}
+                    className="w-full h-full"
+                    redStarOverride={
+                      hud.winnerSlot === 1 ? hud.p1.redStarShirt : hud.p2.redStarShirt
+                    }
+                  />
+                </div>
+                <div className="text-left">
+                  <div className="font-pixel text-xs sm:text-sm text-white pixel-text-shadow">
+                    {hud.winnerSlot === 1 ? hud.p1.name : hud.p2.name} VENCEU!
+                  </div>
+                  <div className="font-pixel text-[9px] sm:text-[10px] text-amber-200 mt-1.5">
+                    PLACAR: {hud.p1.wins} × {hud.p2.wins}
+                  </div>
+                  {hud.matchStats && (
+                    <div className="font-pixel-compact text-xs text-slate-300 mt-1">
+                      Golpes 1P: {hud.matchStats.p1Hits} · Especiais: {hud.matchStats.p1Specials}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleRestartMatch}
+                  className="flex items-center justify-center gap-2 py-2.5 px-3 bg-gradient-to-b from-amber-300 to-amber-500 border-2 border-black font-pixel text-[10px] sm:text-xs text-black hover:brightness-110 cursor-pointer whitespace-nowrap"
+                >
+                  <RotateCcw className="w-4 h-4 shrink-0" />
+                  JOGAR NOVAMENTE
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    retroAudio.playMenuMove();
+                    onBackToSelect();
+                  }}
+                  className="flex items-center justify-center gap-2 py-2.5 px-3 bg-slate-700 border-2 border-black font-pixel text-[10px] sm:text-xs text-white hover:bg-slate-600 cursor-pointer whitespace-nowrap"
+                >
+                  <Users className="w-4 h-4 shrink-0" />
+                  TROCAR LUTADOR
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Subtle CRT Scanlines */}
+        <div className="crt-scanlines absolute inset-0 z-30 opacity-25" />
+      </div>
+    </div>
+  );
+};
