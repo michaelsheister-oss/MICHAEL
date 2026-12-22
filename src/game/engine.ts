@@ -64,6 +64,7 @@ export function createFighterRuntime(
   wins = 0
 ): FighterRuntime {
   const config = FIGHTER_MAP[id];
+  const fighterMaxHp = config.maxHp ?? MAX_HP;
   return {
     slot,
     id,
@@ -73,9 +74,9 @@ export function createFighterRuntime(
     vx: 0,
     vy: 0,
     facing: slot === 1 ? 1 : -1,
-    hp: MAX_HP,
-    maxHp: MAX_HP,
-    displayHp: MAX_HP,
+    hp: fighterMaxHp,
+    maxHp: fighterMaxHp,
+    displayHp: fighterMaxHp,
     special: 0,
     state: 'idle',
     stateTimer: 0,
@@ -100,6 +101,8 @@ export function createFighterRuntime(
     consecutiveHitsTaken: 0,
     wasLaunched: false,
     specialDamageDealt: 0,
+    teleportPhase: 'none',
+    teleportTimer: 0,
     wins,
     stats: {
       hitsLanded: 0,
@@ -138,13 +141,8 @@ export class FightEngine {
   public superShout = '';
   public superShoutSlot: 1 | 2 | null = null;
   public superShoutTimer = 0;
-  public narratorText = '';
-  private narratorTimer = 0;
-  private narratorCooldown = 0;
-  private pendingSpecialNarratorTimer = 0;
-  private specialCommentQueuedThisCast = false;
-  private lowHpNarratedP1 = false;
-  private lowHpNarratedP2 = false;
+  public bossIntroText = '';
+  public isHauntedNight = false;
   public winnerSlot: 1 | 2 | null = null;
 
   private elapsed = 0;
@@ -169,13 +167,21 @@ export class FightEngine {
   private aiHitsInBurst = 0;
   private aiWantDoubleJump = false;
 
-  constructor(p1Id: FighterId, p2Id: FighterId) {
+  // Loira do Bonfim Secret Final Boss AI timers
+  private loiraTeleportCooldown = 6.5;
+  private loiraSpectralCooldown = 2.4;
+  private loiraTeleportTargetX = 0;
+
+  private initialP1Special = 0;
+
+  constructor(p1Id: FighterId, p2Id: FighterId, initialP1Special = 0) {
     this.p1 = createFighterRuntime(1, p1Id, 0);
     this.p2 = createFighterRuntime(2, p2Id, 0);
+    this.isHauntedNight = p2Id === 'loira';
+    this.initialP1Special = Math.max(0, Math.min(100, initialP1Special));
     this.eggCar = null;
     this.eggCarSpawnedThisMatch = false;
     this.eggCarMatchTimer = 7 + Math.random() * 14;
-    this.narratorCooldown = 0;
     this.startRound(1);
   }
 
@@ -188,7 +194,6 @@ export class FightEngine {
     this.eggCar = null;
     this.eggCarSpawnedThisMatch = false;
     this.eggCarMatchTimer = 7 + Math.random() * 14;
-    this.narratorCooldown = 0;
     this.startRound(1);
   }
 
@@ -198,8 +203,9 @@ export class FightEngine {
     const p2Wins = this.p2.wins;
     const p1Stats = { ...this.p1.stats };
     const p2Stats = { ...this.p2.stats };
-    // Preserve accumulated Special bar across rounds (Round 1 -> 2 -> 3); reset to 0% only on a brand-new match!
-    const p1CarrySpecial = roundNum > 1 ? this.p1.special : 0;
+    // Preserve accumulated Special bar across rounds (Round 1 -> 2 -> 3);
+    // on Round 1 of Fight 2 after a PERFECT Car Bonus Stage, start P1 with 100% Special!
+    const p1CarrySpecial = roundNum > 1 ? this.p1.special : this.initialP1Special;
     const p2CarrySpecial = roundNum > 1 ? this.p2.special : 0;
 
     this.p1 = createFighterRuntime(1, this.p1.id, p1Wins);
@@ -229,12 +235,6 @@ export class FightEngine {
     this.superShout = '';
     this.superShoutSlot = null;
     this.superShoutTimer = 0;
-    this.narratorText = '';
-    this.narratorTimer = 0;
-    this.pendingSpecialNarratorTimer = 0;
-    this.specialCommentQueuedThisCast = false;
-    this.lowHpNarratedP1 = false;
-    this.lowHpNarratedP2 = false;
     this.superFlashTimer = 0;
     this.superFlashSlot = null;
     this.hitstop = 0;
@@ -248,6 +248,29 @@ export class FightEngine {
     this.aiCounterTimer = 0;
     this.aiHitsInBurst = 0;
     this.aiWantDoubleJump = false;
+    this.loiraTeleportCooldown = 6 + Math.random() * 2;
+    this.loiraSpectralCooldown = 2.2 + Math.random() * 0.9;
+    this.bossIntroText = '';
+
+    // Dramatic Haunted Night Boss Entrance on Round 1 vs Loira do Bonfim!
+    if (this.isHauntedNight && roundNum === 1) {
+      this.phaseTimer = 2.95;
+      this.announcement = 'CHEFÃO FINAL';
+      this.bossIntroText = 'Vamos dar uma voltinha no Bonfim?!';
+      retroAudio.speakLoiraIntro();
+      for (let i = 0; i < 24; i++) {
+        this.spawnParticle(
+          this.p2.x + (Math.random() - 0.5) * 76,
+          GROUND_Y - Math.random() * 18,
+          (Math.random() - 0.5) * 32,
+          -34 - Math.random() * 58,
+          i % 3 === 0 ? '#5eead4' : i % 3 === 1 ? '#22d3ee' : '#e0f2fe',
+          3 + Math.floor(Math.random() * 3),
+          0.9 + Math.random() * 0.65,
+          -36
+        );
+      }
+    }
 
     retroAudio.setBgmTension(false);
     retroAudio.playRoundStart();
@@ -282,26 +305,6 @@ export class FightEngine {
         this.specialBannerSlot = null;
       }
     }
-    if (this.narratorTimer > 0) {
-      this.narratorTimer = Math.max(0, this.narratorTimer - clampedDt);
-      if (this.narratorTimer === 0) {
-        this.narratorText = '';
-      }
-    }
-    if (this.narratorCooldown > 0) {
-      this.narratorCooldown = Math.max(0, this.narratorCooldown - clampedDt);
-    }
-    if (this.pendingSpecialNarratorTimer > 0) {
-      this.pendingSpecialNarratorTimer = Math.max(0, this.pendingSpecialNarratorTimer - clampedDt);
-      if (
-        this.pendingSpecialNarratorTimer === 0 &&
-        this.superShoutTimer <= 0 &&
-        this.superFlashTimer <= 0 &&
-        this.phase === 'fighting'
-      ) {
-        this.triggerNarrator(Math.random() < 0.5 ? 'CHAMOU O SAMU!' : 'APELOU!');
-      }
-    }
 
     // Update particles & popups even during hitstop for lively feel
     this.updateParticles(clampedDt);
@@ -333,13 +336,27 @@ export class FightEngine {
     if (this.phase === 'intro') {
       this.p1.animTime += clampedDt;
       this.p2.animTime += clampedDt;
+      if (this.isHauntedNight && this.round === 1 && this.phaseTimer > 0.7 && Math.random() < 0.7) {
+        this.spawnParticle(
+          this.p2.x + (Math.random() - 0.5) * 72,
+          GROUND_Y - Math.random() * 14,
+          (Math.random() - 0.5) * 26,
+          -36 - Math.random() * 48,
+          Math.random() < 0.5 ? '#5eead4' : '#22d3ee',
+          3,
+          0.65,
+          -42
+        );
+      }
       this.phaseTimer -= clampedDt;
-      if (this.phaseTimer <= 0.65 && this.announcement !== 'FIGHT!') {
+      if (this.phaseTimer <= 0.7 && this.announcement !== 'FIGHT!') {
         this.announcement = 'FIGHT!';
+        this.bossIntroText = '';
       }
       if (this.phaseTimer <= 0) {
         this.phase = 'fighting';
         this.announcement = '';
+        this.bossIntroText = '';
       }
       return;
     }
@@ -348,7 +365,22 @@ export class FightEngine {
       this.p1.animTime += clampedDt;
       this.p2.animTime += clampedDt;
       this.applyGravityAndBounds(this.p1, clampedDt);
-      this.applyGravityAndBounds(this.p2, clampedDt);
+      if (!(this.p2.id === 'loira' && this.p2.state === 'ko')) {
+        this.applyGravityAndBounds(this.p2, clampedDt);
+      } else if (Math.random() < 0.88) {
+        // Loira dissolves into glowing cyan-blue spirit particles rising into the night sky!
+        const soulColors = ['#22d3ee', '#67e8f9', '#a5f3fc', '#ffffff'];
+        this.spawnParticle(
+          this.p2.x + (Math.random() - 0.5) * 46,
+          this.p2.y - 18 - Math.random() * 58,
+          (Math.random() - 0.5) * 34,
+          -45 - Math.random() * 72,
+          soulColors[Math.floor(Math.random() * soulColors.length)],
+          Math.random() < 0.45 ? 4 : 3,
+          0.75 + Math.random() * 0.5,
+          -110
+        );
+      }
       // Keep the Egg Car cruising smoothly in the background if already on-screen
       if (this.eggCar?.active) {
         this.updateEggCar(clampedDt, false);
@@ -430,12 +462,14 @@ export class FightEngine {
       this.p2.facing = this.p1.x >= this.p2.x ? 1 : -1;
     }
 
-    // Update projectiles, assists, bonus items, Caramelo dog & background Egg Car
+    // Update projectiles, assists, bonus items, Caramelo dog & background Egg Car (daytime only)
     this.updateProjectiles(clampedDt);
     this.updateAssists(clampedDt);
     this.updateBonusItems(clampedDt);
     this.updateCarameloDog(clampedDt);
-    this.updateEggCar(clampedDt, true);
+    if (!this.isHauntedNight) {
+      this.updateEggCar(clampedDt, true);
+    }
 
     // Check melee hits
     this.checkMeleeHit(this.p1, this.p2);
@@ -528,6 +562,67 @@ export class FightEngine {
       if (dirToOpp > 0) input.right = true;
       else input.left = true;
       return { input, edges };
+    }
+
+    // =========================================================================
+    // SECRET FINAL BOSS AI: LOIRA DO BONFIM (Ghost Teleport + Spectral Skulls + Onda de Almas)
+    // =========================================================================
+    if (me.id === 'loira') {
+      this.loiraTeleportCooldown = Math.max(0, this.loiraTeleportCooldown - dt);
+      this.loiraSpectralCooldown = Math.max(0, this.loiraSpectralCooldown - dt);
+
+      if (me.teleportPhase && me.teleportPhase !== 'none') {
+        return { input, edges };
+      }
+
+      // 1. Teleporte Fantasma: every 6-8s OR when cornered near the edge with player close!
+      const isCornered =
+        (me.x < STAGE_LEFT + 42 || me.x > STAGE_RIGHT - 42) &&
+        dist < 115 &&
+        this.loiraTeleportCooldown < 3.4;
+      if (
+        me.isGrounded &&
+        (me.state === 'idle' || me.state === 'walk') &&
+        (this.loiraTeleportCooldown <= 0 || isCornered)
+      ) {
+        this.startLoiraTeleport(me, opp);
+        this.loiraTeleportCooldown = 6 + Math.random() * 2;
+        this.aiAttackCooldown = 0.48;
+        return { input, edges };
+      }
+
+      // 2. ESPECIAL — "ONDA DE ALMAS" when bar is 100%
+      if (
+        me.special >= 100 &&
+        me.isGrounded &&
+        (me.state === 'idle' || me.state === 'walk') &&
+        dist > 46 &&
+        this.aiAttackCooldown <= 0
+      ) {
+        if (Math.random() < 0.14) {
+          edges.special = true;
+          input.special = true;
+          this.aiAttackCooldown = 1.2;
+          this.aiHitsInBurst = 0;
+          return { input, edges };
+        }
+      }
+
+      // 3. Ataque Espectral: mid-range flying spectral skull projectile (blockable or jumpable)
+      if (
+        this.loiraSpectralCooldown <= 0 &&
+        dist > 82 &&
+        dist < 320 &&
+        me.isGrounded &&
+        (me.state === 'idle' || me.state === 'walk') &&
+        this.aiAttackCooldown <= 0
+      ) {
+        edges.kick = true;
+        input.kick = true;
+        this.loiraSpectralCooldown = 2.6 + Math.random() * 1.4;
+        this.aiAttackCooldown = 0.72;
+        return { input, edges };
+      }
     }
 
     // Trigger CPU special when meter is full and range is favorable
@@ -644,6 +739,36 @@ export class FightEngine {
     if (f.punchCooldown > 0) f.punchCooldown = Math.max(0, f.punchCooldown - dt);
     if (f.kickCooldown > 0) f.kickCooldown = Math.max(0, f.kickCooldown - dt);
 
+    // Loira do Bonfim Ghost Teleport (0.4s total invulnerability: vanish in mist -> reappear behind player!)
+    if (f.teleportPhase && f.teleportPhase !== 'none') {
+      f.vx = 0;
+      f.vy = 0;
+      f.teleportTimer = Math.max(0, (f.teleportTimer ?? 0) - dt);
+      if (Math.random() < 0.7) {
+        this.spawnParticle(
+          f.x + (Math.random() - 0.5) * 38,
+          f.y - 20 - Math.random() * 54,
+          (Math.random() - 0.5) * 55,
+          -30 - Math.random() * 45,
+          Math.random() < 0.5 ? '#a5f3fc' : '#e0f2fe',
+          3,
+          0.34,
+          -30
+        );
+      }
+      if (f.teleportPhase === 'vanish' && f.teleportTimer <= 0) {
+        f.x = this.loiraTeleportTargetX;
+        f.facing = opp.x >= f.x ? 1 : -1;
+        f.teleportPhase = 'reappear';
+        f.teleportTimer = 0.18;
+        this.spawnBurst(f.x, f.y - 46, '#67e8f9', 14);
+      } else if (f.teleportPhase === 'reappear' && f.teleportTimer <= 0) {
+        f.teleportPhase = 'none';
+        f.state = 'idle';
+      }
+      return;
+    }
+
     // Michael's punch flurry charge during special (balanced multi-hit, capped at MAX_SPECIAL_DAMAGE)
     if (f.state === 'special' && f.id === 'michael') {
       f.superPunchCooldown = Math.max(0, f.superPunchCooldown - dt);
@@ -753,8 +878,33 @@ export class FightEngine {
       f.kickCooldown = KICK_COOLDOWN;
       f.hasHitCurrentAttack = false;
       f.isBlocking = false;
-      if (f.isGrounded) f.vx = f.facing * 32;
-      retroAudio.playWhoosh();
+      if (f.id === 'loira') {
+        // Loira casts a flying spectral skull/mist projectile!
+        f.vx = 0;
+        f.facing = opp.x >= f.x ? 1 : -1;
+        this.projectiles.push({
+          id: this.nextId++,
+          ownerSlot: f.slot,
+          kind: 'spectral_skull',
+          x: f.x + f.facing * 28,
+          y: f.y - 46,
+          vx: f.facing * 218,
+          vy: 0,
+          width: 24,
+          height: 22,
+          damage: 14,
+          facing: f.facing,
+          rotation: 0,
+          life: 2.3,
+          active: true,
+          hitAlready: false,
+        });
+        this.spawnBurst(f.x + f.facing * 28, f.y - 46, '#22d3ee', 8);
+        retroAudio.playSpectralCast();
+      } else {
+        if (f.isGrounded) f.vx = f.facing * 32;
+        retroAudio.playWhoosh();
+      }
       this.applyGravityAndBounds(f, dt);
       return;
     }
@@ -807,7 +957,6 @@ export class FightEngine {
   private activateSpecial(f: FighterRuntime, opp: FighterRuntime) {
     f.special = 0;
     f.specialDamageDealt = 0;
-    this.specialCommentQueuedThisCast = false;
     f.stats.specialsUsed += 1;
     f.facing = opp.x >= f.x ? 1 : -1;
     f.state = 'special';
@@ -878,6 +1027,12 @@ export class FightEngine {
       f.stateTimer = 1.42;
       this.spawnBurst(f.x, f.y - 36, '#facc15', 14);
       this.spawnPopup('FÚRIA!', f.x, f.y - 88, '#fef08a', '#78350f', 1.05);
+    } else if (f.id === 'loira') {
+      f.stateDuration = 1.32;
+      f.stateTimer = 1.32;
+      this.triggerShake(0.6, 7.5);
+      this.spawnBurst(f.x, f.y - 48, '#22d3ee', 20);
+      this.spawnPopup('ONDA DE ALMAS!', f.x, f.y - 92, '#67e8f9', '#083344', 1.15);
     }
   }
 
@@ -1002,6 +1157,44 @@ export class FightEngine {
     } else if (f.id === 'paulo') {
       // Paulo cheers in his red yellow-star shirt while Lula rushes in!
       f.vx = 0;
+    } else if (f.id === 'loira') {
+      // ONDA DE ALMAS: unleash 5 sweeping cyan spirits & skulls across the screen!
+      // Player can Double Jump cleanly over them or Block for 85% damage reduction.
+      f.vx = 0;
+      const fireTimes = [0.26, 0.42, 0.58, 0.74, 0.90];
+      const waveHeights = [
+        GROUND_Y - 26,
+        GROUND_Y - 50,
+        GROUND_Y - 30,
+        GROUND_Y - 52,
+        GROUND_Y - 24,
+      ];
+      if (
+        f.specialFiredCount < fireTimes.length &&
+        elapsed >= fireTimes[f.specialFiredCount]
+      ) {
+        const idx = f.specialFiredCount;
+        f.specialFiredCount++;
+        this.projectiles.push({
+          id: this.nextId++,
+          ownerSlot: f.slot,
+          kind: 'soul_wave',
+          x: f.x + f.facing * 34,
+          y: waveHeights[idx],
+          vx: f.facing * (248 + (idx % 2) * 28),
+          vy: 0,
+          width: 34,
+          height: 26,
+          damage: 13,
+          facing: f.facing,
+          rotation: idx,
+          life: 2.5,
+          active: true,
+          hitAlready: false,
+        });
+        this.spawnBurst(f.x + f.facing * 32, waveHeights[idx], '#22d3ee', 8);
+        retroAudio.playSpectralCast();
+      }
     }
 
     if (f.stateTimer <= 0) {
@@ -1009,6 +1202,27 @@ export class FightEngine {
       f.vx = 0;
       f.specialPhase = 0;
     }
+  }
+
+  private startLoiraTeleport(loira: FighterRuntime, opp: FighterRuntime) {
+    // Disappear in blue-white mist (0.42s total invuln) and reappear behind the player!
+    const behindX = opp.x - opp.facing * 82;
+    const altX = opp.x + opp.facing * 88;
+    const chosenX =
+      behindX >= STAGE_LEFT + 14 && behindX <= STAGE_RIGHT - 14
+        ? behindX
+        : Math.max(STAGE_LEFT + 14, Math.min(STAGE_RIGHT - 14, altX));
+
+    this.loiraTeleportTargetX = chosenX;
+    loira.teleportPhase = 'vanish';
+    loira.teleportTimer = 0.22;
+    loira.invulnerableTimer = Math.max(loira.invulnerableTimer, 0.42);
+    loira.isBlocking = false;
+    loira.vx = 0;
+    loira.vy = 0;
+    retroAudio.playGhostTeleport();
+    this.spawnBurst(loira.x, loira.y - 46, '#a5f3fc', 16);
+    this.spawnPopup('SUMIU!', loira.x, loira.y - 84, '#a5f3fc', '#083344', 0.92);
   }
 
   private applyGravityAndBounds(f: FighterRuntime, dt: number) {
@@ -1107,7 +1321,8 @@ export class FightEngine {
   private checkMeleeHit(attacker: FighterRuntime, defender: FighterRuntime) {
     if (attacker.hasHitCurrentAttack) return;
 
-    const isNormalAttack = attacker.state === 'punch' || attacker.state === 'kick';
+    const isNormalAttack =
+      attacker.state === 'punch' || (attacker.state === 'kick' && attacker.id !== 'loira');
     const isSamuelCharge =
       attacker.state === 'special' && attacker.id === 'samuel' && attacker.specialPhase === 1;
     const isMichaelFury = attacker.state === 'special' && attacker.id === 'michael';
@@ -1204,6 +1419,62 @@ export class FightEngine {
         pr.life -= dt;
         if (pr.life <= 0) {
           pr.active = false;
+        }
+        continue;
+      }
+
+      // Handle Loira do Bonfim's Spectral Skulls & Onda de Almas horizontal spirit projectiles
+      if (pr.kind === 'spectral_skull' || pr.kind === 'soul_wave') {
+        pr.x += pr.vx * dt;
+        pr.y += Math.sin(this.elapsed * 11 + pr.id) * 20 * dt;
+        pr.life -= dt;
+
+        if (pr.life <= 0 || pr.x < -140 || pr.x > WORLD_W + 140) {
+          pr.active = false;
+          continue;
+        }
+
+        if (Math.random() < 0.72) {
+          this.spawnParticle(
+            pr.x - pr.facing * (8 + Math.random() * 8),
+            pr.y + (Math.random() - 0.5) * 12,
+            -pr.vx * 0.14,
+            -14 - Math.random() * 24,
+            Math.random() < 0.55 ? '#22d3ee' : '#e0f2fe',
+            pr.kind === 'soul_wave' ? 4 : 3,
+            0.24,
+            -20
+          );
+        }
+
+        const attacker = pr.ownerSlot === 1 ? this.p1 : this.p2;
+        const defender = pr.ownerSlot === 1 ? this.p2 : this.p1;
+        const box = {
+          x: pr.x - pr.width / 2,
+          y: pr.y - pr.height / 2,
+          w: pr.width,
+          h: pr.height,
+        };
+        const hurt = this.getHurtbox(defender);
+
+        if (!pr.hitAlready && this.boxesOverlap(box, hurt)) {
+          pr.hitAlready = true;
+          pr.active = false;
+          const isSoulWave = pr.kind === 'soul_wave';
+          this.spawnBurst(pr.x, pr.y, '#22d3ee', isSoulWave ? 14 : 9);
+          this.triggerShake(isSoulWave ? 0.16 : 0.1, isSoulWave ? 4.2 : 2.6);
+          this.applyHit(
+            attacker,
+            defender,
+            pr.damage,
+            isSoulWave ? 130 : 96,
+            isSoulWave ? 'ALMAS!' : 'ESPECTRO!',
+            isSoulWave,
+            false,
+            isSoulWave ? 'paulo_punch_finisher' : 'kick',
+            isSoulWave,
+            false
+          );
         }
         continue;
       }
@@ -1540,9 +1811,6 @@ export class FightEngine {
           defender.consecutiveHitsTaken = 0;
           defender.invulnerableTimer = Math.max(defender.invulnerableTimer, RECOVERY_INVULN);
           effectiveKnockback = Math.max(knockback * 1.38, 255);
-          // Narrador Zoeiro: 3-hit combo!
-          const comboLines = ['VAI DEIXAR?!', 'QUE ISSO, MEU FILHO, CALMA!', 'AMASSOU!'];
-          this.triggerNarrator(comboLines[Math.floor(Math.random() * comboLines.length)]);
         }
       }
 
@@ -1611,22 +1879,6 @@ export class FightEngine {
       '#7f1d1d',
       heavy ? 1.05 : 0.9
     );
-
-    // Narrador Zoeiro triggers: Full Special hit (queued after hero shout) & Critical Low HP (< 15%)
-    if (isSpecialHit && !this.specialCommentQueuedThisCast && defender.hp > 0) {
-      this.specialCommentQueuedThisCast = true;
-      this.pendingSpecialNarratorTimer = 0.95;
-    }
-
-    if (defender.hp > 0 && defender.hp / defender.maxHp < 0.15) {
-      if (defender.slot === 1 && !this.lowHpNarratedP1) {
-        this.lowHpNarratedP1 = true;
-        this.triggerNarrator('TÁ NO BICO DO CORVO!');
-      } else if (defender.slot === 2 && !this.lowHpNarratedP2) {
-        this.lowHpNarratedP2 = true;
-        this.triggerNarrator('TÁ NO BICO DO CORVO!');
-      }
-    }
   }
 
   private finishRoundByKO() {
@@ -1649,9 +1901,32 @@ export class FightEngine {
     } else if (this.p2.hp <= 0) {
       this.p2.state = 'ko';
       this.p2.animTime = 0;
-      this.p2.vy = -175;
-      this.p2.vx = -this.p2.facing * 120;
-      this.p2.isGrounded = false;
+      this.p2.teleportPhase = 'none';
+      if (this.p2.id === 'loira') {
+        // Boss Defeat: Loira hovers and dissolves into glowing cyan-blue spirit particles!
+        this.phaseTimer = 2.8;
+        this.p2.vy = 0;
+        this.p2.vx = 0;
+        this.p2.isGrounded = true;
+        retroAudio.playBossDissolve();
+        const soulColors = ['#22d3ee', '#67e8f9', '#a5f3fc', '#ffffff'];
+        for (let i = 0; i < 28; i++) {
+          this.spawnParticle(
+            this.p2.x + (Math.random() - 0.5) * 52,
+            this.p2.y - 16 - Math.random() * 64,
+            (Math.random() - 0.5) * 58,
+            -55 - Math.random() * 88,
+            soulColors[i % soulColors.length],
+            i % 3 === 0 ? 4 : 3,
+            0.95 + Math.random() * 0.65,
+            -110
+          );
+        }
+      } else {
+        this.p2.vy = -175;
+        this.p2.vx = -this.p2.facing * 120;
+        this.p2.isGrounded = false;
+      }
       this.p1.state = 'victory';
       this.p1.wins += 1;
       this.announcement = `${this.p1.config.name} WINS!`;
@@ -1673,7 +1948,7 @@ export class FightEngine {
         if (this.phase === 'round_over' || this.phase === 'match_over') {
           retroAudio.playVictoryFanfare();
         }
-      }, 360);
+      }, this.p2.id === 'loira' && this.p2.hp <= 0 ? 520 : 360);
     }
   }
 
@@ -1904,20 +2179,6 @@ export class FightEngine {
   }
 
   /**
-   * Narrador Zoeiro (minimum 8s cooldown, 1.5s balloon, never interrupts Special shouts!)
-   */
-  private triggerNarrator(text: string): boolean {
-    if (this.narratorCooldown > 0 || this.superFlashTimer > 0 || this.superShoutTimer > 0) {
-      return false;
-    }
-    this.narratorText = text;
-    this.narratorTimer = 1.5;
-    this.narratorCooldown = 8.0;
-    retroAudio.speakNarrator(text);
-    return true;
-  }
-
-  /**
    * Random Event: Cachorro Caramelo sprints across Rua Lambari 1x per round (between 10s and 25s).
    * Grounded fighters who don't jump over him trip face-first (1.0s stun, 5 symbolic damage, "TROPEÇOU!").
    */
@@ -2101,8 +2362,8 @@ export class FightEngine {
     ctx.scale(zoom, zoom);
     ctx.translate(-this.cameraX, -camY);
 
-    // 1. Stage 1: Rua Lambari (1.5x scrolling world)
-    drawRuaLambariStage(ctx);
+    // 1. Stage 1: Rua Lambari (1.5x scrolling world — Haunted Night when fighting Loira do Bonfim!)
+    drawRuaLambariStage(ctx, this.isHauntedNight, this.elapsed);
 
     // 1.5 Background Detail: Carro do Ovo cruising slowly behind the fighters (no collision!)
     if (this.eggCar?.active) {
@@ -2114,12 +2375,13 @@ export class FightEngine {
       const hero = this.superFlashSlot === 1 ? this.p1 : this.p2;
       const other = this.superFlashSlot === 1 ? this.p2 : this.p1;
       const progress = 1 - this.superFlashTimer / 0.4;
+      const isGhostSuper = hero.id === 'loira';
 
       // Draw opponent behind darkened backdrop
       drawFighterSprite(ctx, other);
 
       // Dramatic darkened arcade backdrop spanning entire scrolling world
-      ctx.fillStyle = 'rgba(2, 6, 22, 0.72)';
+      ctx.fillStyle = isGhostSuper ? 'rgba(2, 10, 26, 0.84)' : 'rgba(2, 6, 22, 0.72)';
       ctx.fillRect(-40, -60, WORLD_W + 80, STAGE_H + 120);
 
       // Classic Super Combo radiating starburst rays & expanding shockwave ring centered on the hero!
@@ -2130,7 +2392,13 @@ export class FightEngine {
       const rayCount = 12;
       for (let i = 0; i < rayCount; i++) {
         const ang = (Math.PI * 2 * i) / rayCount + progress * 0.45;
-        ctx.fillStyle = i % 2 === 0 ? 'rgba(250, 204, 21, 0.32)' : 'rgba(255, 255, 255, 0.24)';
+        ctx.fillStyle = isGhostSuper
+          ? i % 2 === 0
+            ? 'rgba(34, 211, 238, 0.36)'
+            : 'rgba(165, 243, 252, 0.24)'
+          : i % 2 === 0
+            ? 'rgba(250, 204, 21, 0.32)'
+            : 'rgba(255, 255, 255, 0.24)';
         ctx.beginPath();
         ctx.moveTo(0, 0);
         ctx.lineTo(Math.cos(ang - 0.08) * 620, Math.sin(ang - 0.08) * 620);
@@ -2219,7 +2487,8 @@ export class FightEngine {
       specialBannerSlot: this.specialBannerSlot,
       superShout: this.superShout,
       superShoutSlot: this.superShoutSlot,
-      narratorText: this.narratorText,
+      bossIntroText: this.bossIntroText,
+      isHauntedNight: this.isHauntedNight,
       p1: {
         id: this.p1.id,
         name: this.p1.config.name,
@@ -2245,6 +2514,7 @@ export class FightEngine {
         specialShort: this.p2.config.specialShort,
         superMode: this.p2.superModeTimer > 0,
         redStarShirt: this.p2.redStarShirtActive,
+        isBoss: Boolean(this.p2.config.isBoss),
         wins: this.p2.wins,
         combo: this.p2.comboCount,
       },

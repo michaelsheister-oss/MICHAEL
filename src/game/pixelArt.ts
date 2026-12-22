@@ -41,6 +41,44 @@ export function drawFighterPortrait(
 ) {
   ctx.imageSmoothingEnabled = false;
   ctx.clearRect(0, 0, canvasWidth, canvasHeight);
+
+  if (id === 'loira') {
+    // Haunted cyan-midnight portrait backdrop with glowing moonlight aura
+    const grad = ctx.createRadialGradient(
+      canvasWidth * 0.5,
+      canvasHeight * 0.35,
+      4,
+      canvasWidth * 0.5,
+      canvasHeight * 0.5,
+      canvasWidth * 0.65
+    );
+    grad.addColorStop(0, '#0e4f6b');
+    grad.addColorStop(0.65, '#071b30');
+    grad.addColorStop(1, '#020612');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, canvasWidth, canvasHeight);
+
+    const loira = spriteManager.getLoiraSheet();
+    if (loira && loira.idle[0]) {
+      const f = loira.idle[0];
+      const headH = Math.round(f.h * 0.58);
+      const cropW = Math.round(f.w * 0.72);
+      const cropX = f.x + Math.round((f.w - cropW) / 2);
+      ctx.drawImage(loira.canvas, cropX, f.y, cropW, headH, 0, 2, canvasWidth, canvasHeight);
+      return;
+    }
+
+    // Crisp fallback portrait while sprite sheet loads
+    ctx.fillStyle = '#fde68a';
+    ctx.fillRect(14, 10, 44, 46);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(22, 18, 28, 30);
+    ctx.fillStyle = '#22d3ee';
+    ctx.fillRect(27, 29, 5, 4);
+    ctx.fillRect(40, 29, 5, 4);
+    return;
+  }
+
   ctx.fillStyle = '#1e293b';
   ctx.fillRect(0, 0, canvasWidth, canvasHeight);
   const sheet = spriteManager.getSheet(id);
@@ -254,6 +292,11 @@ export function drawFighterSprite(
   groundY = GROUND_Y,
   targetIdleHeight = 96
 ) {
+  if (fighter.id === 'loira') {
+    drawLoiraBossSprite(ctx, fighter, groundY, targetIdleHeight);
+    return;
+  }
+
   const sheet = spriteManager.getSheet(fighter.id);
   const { facing, hitFlash, state } = fighter;
 
@@ -331,6 +374,183 @@ export function drawFighterSprite(
     ctx.fillRect(Math.round(idleDrawW * 0.35), Math.round(-drawH * 0.88), 7, Math.round(drawH * 0.72));
     ctx.fillStyle = 'rgba(224, 242, 254, 0.75)';
     ctx.fillRect(Math.round(idleDrawW * 0.35 + 2), Math.round(-drawH * 0.84), 2, Math.round(drawH * 0.64));
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Draws the Secret Final Boss "LOIRA DO BONFIM" floating eternally above the Rua Lambari asphalt
+ * with cyan ghostly aura, glowing eyes, teleport mist vanish/reappear, and dissolution into rising souls on KO!
+ */
+function drawLoiraBossSprite(
+  ctx: CanvasRenderingContext2D,
+  fighter: FighterRuntime,
+  groundY: number,
+  targetIdleHeight: number
+) {
+  const sheet = spriteManager.getLoiraSheet();
+  const { facing, hitFlash, state, animTime, stateTimer, stateDuration } = fighter;
+  const tpPhase = fighter.teleportPhase ?? 'none';
+
+  // Smooth supernatural hover — feet NEVER touch the ground!
+  const hoverBob = -11 + Math.sin(animTime * 4.6) * 4.8;
+  const drawBaseY = fighter.y + hoverBob;
+
+  // Spectral blue-cyan shadow on the asphalt below her floating dress
+  const shadowPulse = 0.75 + 0.25 * Math.sin(animTime * 4.6);
+  ctx.fillStyle = 'rgba(8, 145, 178, 0.32)';
+  ctx.beginPath();
+  ctx.ellipse(
+    Math.round(fighter.x),
+    Math.round(groundY + 2),
+    Math.round(24 * shadowPulse),
+    5,
+    0,
+    0,
+    Math.PI * 2
+  );
+  ctx.fill();
+
+  // Pulsing cyan ghostly aura halo behind her
+  if (state !== 'ko' || animTime < 1.1) {
+    const auraAlpha = state === 'ko' ? Math.max(0, 1 - animTime / 1.1) * 0.28 : 0.22 + 0.09 * Math.sin(animTime * 7);
+    const auraGrad = ctx.createRadialGradient(
+      Math.round(fighter.x),
+      Math.round(drawBaseY - 48),
+      6,
+      Math.round(fighter.x),
+      Math.round(drawBaseY - 48),
+      44
+    );
+    auraGrad.addColorStop(0, `rgba(34, 211, 238, ${auraAlpha.toFixed(2)})`);
+    auraGrad.addColorStop(0.65, `rgba(14, 165, 233, ${(auraAlpha * 0.5).toFixed(2)})`);
+    auraGrad.addColorStop(1, 'rgba(14, 165, 233, 0)');
+    ctx.fillStyle = auraGrad;
+    ctx.beginPath();
+    ctx.arc(Math.round(fighter.x), Math.round(drawBaseY - 48), 44, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  if (!sheet) {
+    // Brief ghostly silhouette while sprite sheet finishes decoding
+    ctx.fillStyle = 'rgba(165, 243, 252, 0.65)';
+    ctx.fillRect(Math.round(fighter.x - 14), Math.round(drawBaseY - 82), 28, 74);
+    return;
+  }
+
+  const progress =
+    stateDuration > 0 ? Math.max(0, Math.min(0.999, 1 - stateTimer / stateDuration)) : 0;
+
+  let frame: SpriteFrame | undefined = sheet.idle[0];
+  let extraAlpha = 1;
+  let forwardAnchor = false;
+
+  if (tpPhase === 'vanish') {
+    frame = sheet.moveTeleport[1] || sheet.idle[0];
+    extraAlpha = 0.58;
+  } else if (tpPhase === 'reappear') {
+    frame = sheet.moveTeleport[2] || sheet.moveTeleport[3] || sheet.idle[0];
+    extraAlpha = 0.72;
+  } else if (state === 'ko') {
+    // Dissolves into rising cyan soul wisps and sparkling stardust!
+    if (animTime < 0.35) {
+      frame = sheet.hurtDefeat[1] || sheet.hurtDefeat[0];
+      extraAlpha = 0.9;
+    } else if (animTime < 0.85) {
+      frame = sheet.hurtDefeat[2] || sheet.hurtDefeat[1];
+      extraAlpha = 0.82;
+    } else if (animTime < 1.35) {
+      frame = sheet.hurtDefeat[3] || sheet.hurtDefeat[2];
+      extraAlpha = Math.max(0, 1 - (animTime - 0.85) / 0.5);
+    } else {
+      return; // Completely vanished into the night sky!
+    }
+  } else if (state === 'special') {
+    const sp = sheet.special;
+    if (progress < 0.28) {
+      frame = sp[0];
+    } else if (progress < 0.48) {
+      frame = sp[1] || sp[0];
+      forwardAnchor = true;
+    } else if (progress < 0.82) {
+      // Crop body portion of frame 2/1 so live ONDA DE ALMAS projectiles fly cleanly across screen
+      const base = sp[1] || sp[0];
+      frame = base;
+      forwardAnchor = true;
+    } else {
+      frame = sp[3] ? { x: sp[3].x, y: sp[3].y, w: Math.min(sp[3].w, Math.round(sheet.idleWidth * 1.15)), h: sp[3].h } : sp[1];
+      forwardAnchor = true;
+    }
+  } else if (state === 'punch' || state === 'kick') {
+    const atk = sheet.attacks;
+    if (state === 'kick') {
+      // Spectral cast pose
+      const idx = progress < 0.3 ? 0 : progress < 0.65 ? 1 : 2;
+      const base = atk[idx] || atk[0];
+      if (idx === 2 && base) {
+        frame = { x: base.x, y: base.y, w: Math.min(base.w, Math.round(sheet.idleWidth * 1.2)), h: base.h };
+      } else {
+        frame = base;
+      }
+      forwardAnchor = true;
+    } else {
+      const idx = progress < 0.45 ? 1 : 3;
+      frame = atk[idx] || atk[0];
+      forwardAnchor = true;
+    }
+  } else if (state === 'hurt') {
+    frame = sheet.hurtDefeat[0] || sheet.idle[0];
+  } else if (state === 'walk' || state === 'jump') {
+    frame = sheet.moveTeleport[0] || sheet.idle[0];
+  } else if (state === 'block') {
+    frame = sheet.moveTeleport[3] || sheet.idle[0];
+  } else {
+    frame = safeLoopFrame(sheet.idle, animTime * 6, sheet.idle[0]);
+  }
+
+  if (!frame) return;
+
+  const scale = (targetIdleHeight * 1.04) / Math.max(1, sheet.idleHeight);
+  const drawW = Math.round(frame.w * scale);
+  const drawH = Math.round(frame.h * scale);
+  const idleDrawW = Math.round(sheet.idleWidth * scale);
+  const anchorX = forwardAnchor
+    ? Math.round(Math.min(drawW * 0.5, idleDrawW * 0.52))
+    : Math.round(drawW * 0.5);
+
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  ctx.translate(Math.round(fighter.x), Math.round(drawBaseY));
+  if (facing === -1) {
+    ctx.scale(-1, 1);
+  }
+
+  const flashOn = hitFlash > 0 && Math.floor(hitFlash * 36) % 2 === 0;
+  if (flashOn) {
+    ctx.filter = 'brightness(2.2) contrast(1.15)';
+  } else {
+    ctx.globalAlpha = extraAlpha * (fighter.invulnerableTimer > 0 && Math.floor(animTime * 26) % 2 === 0 ? 0.5 : 1);
+  }
+
+  ctx.drawImage(
+    sheet.canvas,
+    frame.x,
+    frame.y,
+    frame.w,
+    frame.h,
+    -anchorX,
+    -drawH,
+    drawW,
+    drawH
+  );
+
+  ctx.filter = 'none';
+
+  // Spectral cyan shield shimmer when blocking
+  if (state === 'block') {
+    ctx.fillStyle = 'rgba(34, 211, 238, 0.38)';
+    ctx.fillRect(Math.round(idleDrawW * 0.34), Math.round(-drawH * 0.88), 8, Math.round(drawH * 0.74));
   }
 
   ctx.restore();
@@ -538,16 +758,70 @@ export function drawProjectile(ctx: CanvasRenderingContext2D, proj: Projectile) 
       px(ctx, -Math.round(r * 0.7), -Math.round(r * 0.7), Math.round(r * 1.4), Math.round(r * 1.4), '#facc15');
       px(ctx, -Math.round(r * 0.35), -Math.round(r * 0.35), Math.round(r * 0.7), Math.round(r * 0.7), '#ffffff');
     }
+  } else if (proj.kind === 'spectral_skull' || proj.kind === 'soul_wave') {
+    const isWave = proj.kind === 'soul_wave';
+    const loiraSheet = spriteManager.getLoiraSheet();
+    const bob = Math.sin(proj.rotation * 1.4) * (isWave ? 3.5 : 2);
+    ctx.translate(0, Math.round(bob));
+    if (proj.facing === -1) {
+      ctx.scale(-1, 1);
+    }
+
+    // Glowing cyan spirit aura behind skull/soul
+    const glowR = isWave ? 24 : 15;
+    const grad = ctx.createRadialGradient(0, 0, 2, 0, 0, glowR);
+    grad.addColorStop(0, 'rgba(165, 243, 252, 0.72)');
+    grad.addColorStop(0.55, 'rgba(34, 211, 238, 0.35)');
+    grad.addColorStop(1, 'rgba(34, 211, 238, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(0, 0, glowR, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Trailing cyan ectoplasm streaks behind projectile
+    px(ctx, isWave ? -34 : -22, -4, isWave ? 28 : 16, 8, 'rgba(34, 211, 238, 0.55)');
+    px(ctx, isWave ? -26 : -16, -2, isWave ? 22 : 12, 4, 'rgba(207, 250, 254, 0.85)');
+
+    const fxIdx = isWave && Math.floor(proj.id) % 2 === 1 ? 1 : 0; // 0 = flying skull, 1 = ghost wisp
+    const fxFrame = loiraSheet?.fx[fxIdx] || loiraSheet?.fx[0];
+    if (loiraSheet && fxFrame) {
+      const targetSize = isWave ? 42 : 28;
+      const sc = targetSize / Math.max(fxFrame.w, fxFrame.h);
+      const dw = Math.round(fxFrame.w * sc);
+      const dh = Math.round(fxFrame.h * sc);
+      ctx.drawImage(
+        loiraSheet.canvas,
+        fxFrame.x,
+        fxFrame.y,
+        fxFrame.w,
+        fxFrame.h,
+        -Math.round(dw / 2),
+        -Math.round(dh / 2),
+        dw,
+        dh
+      );
+    } else {
+      // Crisp pixel skull fallback
+      const r = isWave ? 11 : 7;
+      px(ctx, -r, -r, r * 2, r * 2, '#cffafe');
+      px(ctx, -r + 2, -r + 3, 4, 4, '#083344');
+      px(ctx, 2, -r + 3, 4, 4, '#083344');
+    }
   }
 
   ctx.restore();
 }
 
 /**
- * Draws Stage 1: Rua Lambari across the entire 1.5x scrolling world (WORLD_W = 720px),
- * preserving exact 16:9 proportions with zero distortion and slight overscan so camera shake never reveals black edges!
+ * Draws Stage 1: Rua Lambari across the entire 1.5x scrolling world (WORLD_W = 720px).
+ * When hauntedNight is true (Secret Boss: Loira do Bonfim), transforms Rua Lambari into a
+ * Haunted Night with dark blue nocturnal filter, glowing Full Moon, stars, and drifting blue-green mist!
  */
-export function drawRuaLambariStage(ctx: CanvasRenderingContext2D) {
+export function drawRuaLambariStage(
+  ctx: CanvasRenderingContext2D,
+  hauntedNight = false,
+  animTime = 0
+) {
   ctx.imageSmoothingEnabled = false;
   const bgImg = spriteManager.getStageBackground();
   if (bgImg && bgImg.complete && bgImg.naturalWidth > 0) {
@@ -555,16 +829,84 @@ export function drawRuaLambariStage(ctx: CanvasRenderingContext2D) {
     const drawW = WORLD_W + overscanX * 2; // 736px
     const aspect = bgImg.naturalHeight / bgImg.naturalWidth; // exact 9/16
     const drawH = Math.round(drawW * aspect); // 414px (zero distortion!)
-    // Anchor vertically so curb sits at y~230, asphalt fills y=230..270+, and GROUND_Y=250 is centered on the street
     const drawY = -117;
     ctx.drawImage(bgImg, -overscanX, drawY, drawW, drawH);
-    return;
+  } else {
+    px(ctx, -12, -12, WORLD_W + 24, 220, hauntedNight ? '#0a1633' : '#4f9be8');
+    px(ctx, -12, 208, WORLD_W + 24, 22, '#a59e8c');
+    px(ctx, -12, 230, WORLD_W + 24, STAGE_H - 210, '#696d70');
   }
 
-  // Brief fallback while cenario_lambari.png decodes
-  px(ctx, -12, -12, WORLD_W + 24, 220, '#4f9be8');
-  px(ctx, -12, 208, WORLD_W + 24, 22, '#a59e8c');
-  px(ctx, -12, 230, WORLD_W + 24, STAGE_H - 210, '#696d70');
+  if (!hauntedNight) return;
+
+  // --- HAUNTED NIGHT OVERLAY (NOITE ASSOMBRADA NA RUA LAMBARI) ---
+  // 1. Deep nocturnal blue atmospheric tint across entire scrolling world
+  const nightGrad = ctx.createLinearGradient(0, -40, 0, STAGE_H + 20);
+  nightGrad.addColorStop(0, 'rgba(3, 10, 32, 0.78)');
+  nightGrad.addColorStop(0.55, 'rgba(6, 18, 48, 0.62)');
+  nightGrad.addColorStop(1, 'rgba(4, 20, 38, 0.55)');
+  ctx.fillStyle = nightGrad;
+  ctx.fillRect(-30, -40, WORLD_W + 60, STAGE_H + 80);
+
+  // 2. Twinkling pixel stars in the haunted sky
+  const starCoords: Array<[number, number]> = [
+    [54, 24], [118, 42], [174, 18], [238, 36], [298, 22], [430, 28],
+    [492, 46], [556, 20], [622, 34], [678, 26], [142, 64], [588, 58],
+  ];
+  for (let i = 0; i < starCoords.length; i++) {
+    const [sx, sy] = starCoords[i];
+    const twinkle = Math.sin(animTime * 4 + i * 1.7) > -0.25 ? 1 : 0.35;
+    ctx.fillStyle = `rgba(224, 242, 254, ${twinkle})`;
+    ctx.fillRect(sx, sy, i % 3 === 0 ? 3 : 2, i % 3 === 0 ? 3 : 2);
+  }
+
+  // 3. Giant glowing pixel-art Full Moon (Lua Cheia) hovering over Rua Lambari!
+  const moonX = Math.round(WORLD_W * 0.52);
+  const moonY = 58;
+  const moonHalo = ctx.createRadialGradient(moonX, moonY, 18, moonX, moonY, 72);
+  moonHalo.addColorStop(0, 'rgba(186, 230, 253, 0.42)');
+  moonHalo.addColorStop(0.5, 'rgba(34, 211, 238, 0.16)');
+  moonHalo.addColorStop(1, 'rgba(34, 211, 238, 0)');
+  ctx.fillStyle = moonHalo;
+  ctx.beginPath();
+  ctx.arc(moonX, moonY, 72, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#e0f2fe';
+  ctx.beginPath();
+  ctx.arc(moonX, moonY, 24, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#f8fafc';
+  ctx.beginPath();
+  ctx.arc(moonX - 3, moonY - 3, 19, 0, Math.PI * 2);
+  ctx.fill();
+  // Subtle pixel craters on the moon
+  px(ctx, moonX - 10, moonY - 8, 6, 5, '#bae6fd');
+  px(ctx, moonX + 6, moonY - 4, 5, 5, '#cbd5e1');
+  px(ctx, moonX - 4, moonY + 7, 7, 4, '#bae6fd');
+
+  // 4. Drifting blue-green cemetery mist floating low along the Rua Lambari asphalt!
+  const mistShift1 = (animTime * 22) % 160;
+  const mistShift2 = (animTime * 14) % 180;
+  for (let x = -180; x < WORLD_W + 180; x += 120) {
+    const mx1 = Math.round(x + mistShift1);
+    const mx2 = Math.round(x - mistShift2);
+    ctx.fillStyle = 'rgba(45, 212, 191, 0.16)';
+    ctx.beginPath();
+    ctx.ellipse(mx1, GROUND_Y + 4, 72, 14, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+    ctx.beginPath();
+    ctx.ellipse(mx2, GROUND_Y - 5, 62, 11, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const groundFog = ctx.createLinearGradient(0, GROUND_Y - 22, 0, STAGE_H + 10);
+  groundFog.addColorStop(0, 'rgba(20, 184, 166, 0)');
+  groundFog.addColorStop(0.65, 'rgba(45, 212, 191, 0.22)');
+  groundFog.addColorStop(1, 'rgba(14, 116, 144, 0.36)');
+  ctx.fillStyle = groundFog;
+  ctx.fillRect(-30, GROUND_Y - 22, WORLD_W + 60, STAGE_H - GROUND_Y + 32);
 }
 
 /**

@@ -25,8 +25,26 @@ export interface ProcessedFighterSheet {
   animations: Record<AnimationRowKey, SpriteFrame[]>;
 }
 
+export interface ProcessedUnoSheet {
+  canvas: HTMLCanvasElement;
+  stages: [SpriteFrame, SpriteFrame, SpriteFrame, SpriteFrame];
+  debris: SpriteFrame[];
+}
+
+export interface ProcessedLoiraSheet {
+  canvas: HTMLCanvasElement;
+  idleWidth: number;
+  idleHeight: number;
+  idle: SpriteFrame[];
+  moveTeleport: SpriteFrame[];
+  attacks: SpriteFrame[];
+  special: SpriteFrame[];
+  hurtDefeat: SpriteFrame[];
+  fx: SpriteFrame[];
+}
+
 const SHEET_CONFIG: Record<
-  FighterId,
+  Exclude<FighterId, 'loira'>,
   { url: string; expectedCounts: [number, number, number, number, number, number, number, number] }
 > = {
   lucas: {
@@ -52,6 +70,8 @@ const SHEET_CONFIG: Record<
 };
 
 const STAGE_BG_URL = '/assets/stages/cenario_lambari.png?v=2';
+const UNO_SHEET_URL = '/assets/aistudio/Gemini_Generated_Image_0e11edee8c4731c7_3c92cd12.jpeg';
+const LOIRA_SHEET_URL = '/assets/aistudio/Gemini_Generated_Image_dcc0d7ee4152e88f_3a1f63c8.jpeg';
 
 const ROW_KEYS: AnimationRowKey[] = [
   'idle',
@@ -73,7 +93,12 @@ const PROC_H = 864;
  * seeded from image borders and already-transparent pixels.
  * Preserves interior white art like Samuel's white dress shirt, Lula's white beard / "PT" letters, and eye whites.
  */
-function removeWhiteBackground(ctx: CanvasRenderingContext2D, w: number, h: number): ImageData {
+function removeWhiteBackground(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  threshold = 240
+): ImageData {
   const imgData = ctx.getImageData(0, 0, w, h);
   const data = imgData.data;
   const total = w * h;
@@ -89,7 +114,7 @@ function removeWhiteBackground(ctx: CanvasRenderingContext2D, w: number, h: numb
     const r = data[p];
     const g = data[p + 1];
     const b = data[p + 2];
-    return r > 240 && g > 240 && b > 240;
+    return r > threshold && g > threshold && b > threshold;
   };
 
   const enqueue = (idx: number) => {
@@ -365,11 +390,279 @@ function sliceSpriteSheet(
   return animations;
 }
 
+/**
+ * Slices the 4 Uno Mille damage stages (100%, 75%, 50%, 0%) and the bottom debris row
+ * from the attached NES 8-bit Uno Mille sprite sheet.
+ */
+function sliceUnoSheet(imgData: ImageData, w: number, h: number): {
+  stages: [SpriteFrame, SpriteFrame, SpriteFrame, SpriteFrame];
+  debris: SpriteFrame[];
+} {
+  const data = imgData.data;
+  const isOpaque = (x: number, y: number): boolean => data[(y * w + x) * 4 + 3] > 28;
+
+  // Skip the left text column ("100% INTACTO", etc.) and top title banner
+  const startX = Math.floor(w * 0.39);
+  const startY = Math.floor(h * 0.09);
+
+  // Detect horizontal rows in the right-hand artwork region
+  const rowCounts = new Int32Array(h);
+  for (let y = startY; y < h; y++) {
+    let c = 0;
+    for (let x = startX; x < w; x += 2) {
+      if (isOpaque(x, y)) c++;
+    }
+    rowCounts[y] = c;
+  }
+
+  const rawRows: Array<[number, number]> = [];
+  let inRow = false;
+  let r0 = 0;
+  let emptyGap = 0;
+  for (let y = startY; y < h; y++) {
+    if (rowCounts[y] > 2) {
+      if (!inRow) {
+        inRow = true;
+        r0 = y;
+      }
+      emptyGap = 0;
+    } else if (inRow) {
+      emptyGap++;
+      if (emptyGap > 6) {
+        const r1 = y - emptyGap;
+        if (r1 - r0 > 24) rawRows.push([r0, r1]);
+        inRow = false;
+      }
+    }
+  }
+  if (inRow && h - 1 - r0 > 24) rawRows.push([r0, h - 1]);
+
+  // Fallback fixed bands if anything merges unexpectedly
+  const defaultStageBands: Array<[number, number]> = [
+    [Math.floor(h * 0.10), Math.floor(h * 0.30)],
+    [Math.floor(h * 0.305), Math.floor(h * 0.50)],
+    [Math.floor(h * 0.505), Math.floor(h * 0.70)],
+    [Math.floor(h * 0.705), Math.floor(h * 0.88)],
+  ];
+
+  const tightCropBand = (y0: number, y1: number, xMin: number, xMax: number): SpriteFrame => {
+    let minX = xMax;
+    let maxX = xMin;
+    let minY = y1;
+    let maxY = y0;
+    for (let y = y0; y <= y1; y++) {
+      for (let x = xMin; x <= xMax; x++) {
+        if (isOpaque(x, y)) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (maxX < minX || maxY < minY) {
+      return { x: xMin, y: y0, w: Math.max(1, xMax - xMin), h: Math.max(1, y1 - y0) };
+    }
+    return { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 };
+  };
+
+  const stagesList: SpriteFrame[] = [0, 1, 2, 3].map((idx) => {
+    const band = rawRows[idx] ?? defaultStageBands[idx];
+    return tightCropBand(band[0], band[1], startX, w - 1);
+  });
+
+  // Slice row 4 (PECAS / EFEITOS): glass shards, bumper, tire, starburst, flame, smoke
+  const debrisBand = rawRows[4] ?? [Math.floor(h * 0.885), h - 4];
+  const [dy0, dy1] = debrisBand;
+  const colCounts = new Int32Array(w);
+  for (let x = startX; x < w; x++) {
+    let c = 0;
+    for (let y = dy0; y <= dy1; y++) {
+      if (isOpaque(x, y)) c++;
+    }
+    colCounts[x] = c;
+  }
+
+  const debris: SpriteFrame[] = [];
+  let inSeg = false;
+  let sx0 = 0;
+  let gap = 0;
+  for (let x = startX; x < w; x++) {
+    if (colCounts[x] > 0) {
+      if (!inSeg) {
+        inSeg = true;
+        sx0 = x;
+      }
+      gap = 0;
+    } else if (inSeg) {
+      gap++;
+      if (gap > 8) {
+        const sx1 = x - gap;
+        if (sx1 - sx0 > 12) {
+          debris.push(tightCropBand(dy0, dy1, sx0, sx1));
+        }
+        inSeg = false;
+      }
+    }
+  }
+  if (inSeg && w - 1 - sx0 > 12) {
+    debris.push(tightCropBand(dy0, dy1, sx0, w - 1));
+  }
+
+  return {
+    stages: [stagesList[0], stagesList[1], stagesList[2], stagesList[3]],
+    debris,
+  };
+}
+
+/**
+ * Slices the 6 rows of the Loira do Bonfim NES 8-bit sprite sheet:
+ * Row 0: PARADA / FLUTUANDO (4), Row 1: MOVIMENTO / TELEPORTE (4),
+ * Row 2: ATAQUES / ESPECTRAL (4), Row 3: ESPECIAL (ALMAS) (4),
+ * Row 4: DANO / DERROTA (4), Row 5: EFEITOS / FX (6)
+ */
+function sliceLoiraSheet(imgData: ImageData, w: number, h: number): {
+  idle: SpriteFrame[];
+  moveTeleport: SpriteFrame[];
+  attacks: SpriteFrame[];
+  special: SpriteFrame[];
+  hurtDefeat: SpriteFrame[];
+  fx: SpriteFrame[];
+} {
+  const data = imgData.data;
+  const isOpaque = (x: number, y: number): boolean => data[(y * w + x) * 4 + 3] > 28;
+
+  const startX = Math.floor(w * 0.235);
+  const startY = Math.floor(h * 0.095);
+
+  const rowCounts = new Int32Array(h);
+  for (let y = startY; y < h; y++) {
+    let c = 0;
+    for (let x = startX; x < w; x += 2) {
+      if (isOpaque(x, y)) c++;
+    }
+    rowCounts[y] = c;
+  }
+
+  const rawRows: Array<[number, number]> = [];
+  let inRow = false;
+  let r0 = 0;
+  let emptyGap = 0;
+  for (let y = startY; y < h; y++) {
+    if (rowCounts[y] > 2) {
+      if (!inRow) {
+        inRow = true;
+        r0 = y;
+      }
+      emptyGap = 0;
+    } else if (inRow) {
+      emptyGap++;
+      if (emptyGap > 6) {
+        const r1 = y - emptyGap;
+        if (r1 - r0 > 20) rawRows.push([r0, r1]);
+        inRow = false;
+      }
+    }
+  }
+  if (inRow && h - 1 - r0 > 20) rawRows.push([r0, h - 1]);
+
+  const fallbackBands: Array<[number, number]> = [
+    [Math.floor(h * 0.11), Math.floor(h * 0.27)],
+    [Math.floor(h * 0.275), Math.floor(h * 0.425)],
+    [Math.floor(h * 0.43), Math.floor(h * 0.58)],
+    [Math.floor(h * 0.585), Math.floor(h * 0.735)],
+    [Math.floor(h * 0.74), Math.floor(h * 0.885)],
+    [Math.floor(h * 0.89), h - 4],
+  ];
+
+  const sliceRow = (band: [number, number], expected: number, maxGap: number): SpriteFrame[] => {
+    const [y0, y1] = band;
+    const colCounts = new Int32Array(w);
+    for (let x = startX; x < w; x++) {
+      let c = 0;
+      for (let y = y0; y <= y1; y++) {
+        if (isOpaque(x, y)) c++;
+      }
+      colCounts[x] = c;
+    }
+
+    const segs: Array<[number, number]> = [];
+    let inSeg = false;
+    let s0 = 0;
+    let gap = 0;
+    for (let x = startX; x < w; x++) {
+      if (colCounts[x] > 0) {
+        if (!inSeg) {
+          inSeg = true;
+          s0 = x;
+        }
+        gap = 0;
+      } else if (inSeg) {
+        gap++;
+        if (gap > maxGap) {
+          const s1 = x - gap;
+          if (s1 - s0 > 14) segs.push([s0, s1]);
+          inSeg = false;
+        }
+      }
+    }
+    if (inSeg && w - 1 - s0 > 14) segs.push([s0, w - 1]);
+
+    // Merge tiny nearby ghost wisps into their parent frame if over-segmented
+    while (segs.length > expected && segs.length > 1) {
+      let bestPair = 0;
+      let minGap = Infinity;
+      for (let i = 0; i < segs.length - 1; i++) {
+        const g = segs[i + 1][0] - segs[i][1];
+        if (g < minGap) {
+          minGap = g;
+          bestPair = i;
+        }
+      }
+      segs.splice(bestPair, 2, [segs[bestPair][0], segs[bestPair + 1][1]]);
+    }
+
+    return segs.map(([sx0, sx1]) => {
+      let minX = sx1;
+      let maxX = sx0;
+      let minY = y1;
+      let maxY = y0;
+      for (let y = y0; y <= y1; y++) {
+        for (let x = sx0; x <= sx1; x++) {
+          if (isOpaque(x, y)) {
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+      if (maxX < minX || maxY < minY) {
+        return { x: sx0, y: y0, w: Math.max(1, sx1 - sx0 + 1), h: Math.max(1, y1 - y0 + 1) };
+      }
+      return { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 };
+    });
+  };
+
+  return {
+    idle: sliceRow(rawRows[0] ?? fallbackBands[0], 4, 16),
+    moveTeleport: sliceRow(rawRows[1] ?? fallbackBands[1], 4, 18),
+    attacks: sliceRow(rawRows[2] ?? fallbackBands[2], 4, 16),
+    special: sliceRow(rawRows[3] ?? fallbackBands[3], 4, 18),
+    hurtDefeat: sliceRow(rawRows[4] ?? fallbackBands[4], 4, 20),
+    fx: sliceRow(rawRows[5] ?? fallbackBands[5], 6, 12),
+  };
+}
+
 class SpriteSheetManager {
   private cache = new Map<FighterId, ProcessedFighterSheet>();
   private loading = new Map<FighterId, Promise<ProcessedFighterSheet | null>>();
   private stageBg: HTMLImageElement | null = null;
   private stageBgLoading: Promise<HTMLImageElement | null> | null = null;
+  private unoSheet: ProcessedUnoSheet | null = null;
+  private unoSheetLoading: Promise<ProcessedUnoSheet | null> | null = null;
+  private loiraSheet: ProcessedLoiraSheet | null = null;
+  private loiraSheetLoading: Promise<ProcessedLoiraSheet | null> | null = null;
   private listeners = new Set<() => void>();
 
   public subscribe(fn: () => void): () => void {
@@ -418,22 +711,131 @@ class SpriteSheetManager {
     return null;
   }
 
+  public getUnoSheet(): ProcessedUnoSheet | null {
+    if (this.unoSheet) return this.unoSheet;
+    if (!this.unoSheetLoading) {
+      void this.loadUnoSheet();
+    }
+    return null;
+  }
+
+  public loadUnoSheet(): Promise<ProcessedUnoSheet | null> {
+    if (this.unoSheet) return Promise.resolve(this.unoSheet);
+    if (this.unoSheetLoading) return this.unoSheetLoading;
+
+    this.unoSheetLoading = new Promise<ProcessedUnoSheet | null>((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const w = 1024;
+          const h = Math.round((img.naturalHeight / Math.max(1, img.naturalWidth)) * w) || 768;
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          if (!ctx) {
+            resolve(null);
+            return;
+          }
+          ctx.imageSmoothingEnabled = false;
+          ctx.clearRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+
+          // Exterior BFS flood-fill cleanly removes outer white JPEG backdrop while preserving the white Uno paint!
+          const imgData = removeWhiteBackground(ctx, w, h, 232);
+          const { stages, debris } = sliceUnoSheet(imgData, w, h);
+
+          this.unoSheet = { canvas, stages, debris };
+          this.notify();
+          resolve(this.unoSheet);
+        } catch {
+          resolve(null);
+        }
+      };
+      img.onerror = () => resolve(null);
+      img.src = UNO_SHEET_URL;
+    });
+
+    return this.unoSheetLoading;
+  }
+
+  public getLoiraSheet(): ProcessedLoiraSheet | null {
+    if (this.loiraSheet) return this.loiraSheet;
+    if (!this.loiraSheetLoading) {
+      void this.loadLoiraSheet();
+    }
+    return null;
+  }
+
+  public loadLoiraSheet(): Promise<ProcessedLoiraSheet | null> {
+    if (this.loiraSheet) return Promise.resolve(this.loiraSheet);
+    if (this.loiraSheetLoading) return this.loiraSheetLoading;
+
+    this.loiraSheetLoading = new Promise<ProcessedLoiraSheet | null>((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const w = 1152;
+          const h = Math.round((img.naturalHeight / Math.max(1, img.naturalWidth)) * w) || 864;
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          if (!ctx) {
+            resolve(null);
+            return;
+          }
+          ctx.imageSmoothingEnabled = false;
+          ctx.clearRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+
+          // Exterior BFS flood-fill cleanly removes white JPEG backdrop while keeping her white ghost dress!
+          const imgData = removeWhiteBackground(ctx, w, h, 232);
+          const sliced = sliceLoiraSheet(imgData, w, h);
+          const idle0 = sliced.idle[0] || { x: 0, y: 0, w: 96, h: 120 };
+
+          this.loiraSheet = {
+            canvas,
+            idleWidth: idle0.w,
+            idleHeight: idle0.h,
+            ...sliced,
+          };
+          this.notify();
+          resolve(this.loiraSheet);
+        } catch {
+          resolve(null);
+        }
+      };
+      img.onerror = () => resolve(null);
+      img.src = LOIRA_SHEET_URL;
+    });
+
+    return this.loiraSheetLoading;
+  }
+
   public preloadAll(): Promise<void> {
     const ids: FighterId[] = ['lucas', 'vinicius', 'samuel', 'paulo', 'michael'];
     return Promise.all([
       ...ids.map((id) => this.loadSheet(id)),
       this.loadStageBackground(),
+      this.loadUnoSheet(),
+      this.loadLoiraSheet(),
     ]).then(() => undefined);
   }
 
   public loadSheet(id: FighterId): Promise<ProcessedFighterSheet | null> {
+    if (id === 'loira') {
+      void this.loadLoiraSheet();
+      return Promise.resolve(null);
+    }
     if (this.cache.has(id)) {
       return Promise.resolve(this.cache.get(id)!);
     }
     const inflight = this.loading.get(id);
     if (inflight) return inflight;
 
-    const cfg = SHEET_CONFIG[id];
+    const cfg = SHEET_CONFIG[id as Exclude<FighterId, 'loira'>];
+    if (!cfg) return Promise.resolve(null);
     const promise = new Promise<ProcessedFighterSheet | null>((resolve) => {
       const img = new Image();
       img.onload = () => {

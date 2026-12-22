@@ -438,6 +438,24 @@
   animation: vsLightningFlicker 0.65s steps(3, start) infinite;
 }
 
+@keyframes confettiFall {
+  0% {
+    transform: translate3d(0, -14vh, 0) rotate(0deg);
+    opacity: 1;
+  }
+  85% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(var(--drift, 24px), 112vh, 0) rotate(540deg);
+    opacity: 0.25;
+  }
+}
+
+.animate-confetti-fall {
+  animation: confettiFall var(--dur, 3.2s) linear var(--delay, 0s) infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .vs-slide-left,
   .vs-slide-right,
@@ -445,7 +463,8 @@
   .vs-gold-red-blink,
   .vs-shake,
   .vs-stripes-bg,
-  .vs-lightning {
+  .vs-lightning,
+  .animate-confetti-fall {
     animation: none !important;
   }
 }

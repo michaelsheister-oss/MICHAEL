@@ -7,13 +7,21 @@ import { FighterPortrait } from './FighterPortrait';
 interface VsScreenProps {
   p1Id: FighterId;
   p2Id: FighterId;
+  stageLabel?: string;
+  bonusSpecialReady?: boolean;
   onComplete: () => void;
 }
 
 const VS_DURATION_MS = 2500;
 const SKIP_GUARD_MS = 280;
 
-export const VsScreen: React.FC<VsScreenProps> = ({ p1Id, p2Id, onComplete }) => {
+export const VsScreen: React.FC<VsScreenProps> = ({
+  p1Id,
+  p2Id,
+  stageLabel = 'STAGE 1: RUA LAMBARI',
+  bonusSpecialReady = false,
+  onComplete,
+}) => {
   const p1 = FIGHTER_MAP[p1Id];
   const p2 = FIGHTER_MAP[p2Id];
   const completedRef = useRef(false);
@@ -121,16 +129,26 @@ export const VsScreen: React.FC<VsScreenProps> = ({ p1Id, p2Id, onComplete }) =>
       {/* Main Screen-Shaking Arcade Content Wrapper */}
       <div className="vs-shake relative z-20 flex-1 flex flex-col justify-between px-3 sm:px-8 py-2.5 sm:py-5 min-h-0">
         {/* Top Arcade Header */}
-        <header className="flex items-center justify-center gap-2 text-center shrink-0">
+        <header className="flex flex-wrap items-center justify-center gap-2 text-center shrink-0">
           <span className="font-pixel text-[9px] sm:text-xs text-amber-300 pixel-text-shadow tracking-widest">
-            LAMBARI FIGHTERS
+            CAMPEONATO LAMBARI
           </span>
           <span className="text-slate-500 text-xs" aria-hidden="true">
             ·
           </span>
           <span className="font-pixel text-[8px] sm:text-[11px] text-white pixel-text-shadow tracking-wider">
-            STAGE 1: RUA LAMBARI
+            {stageLabel}
           </span>
+          {bonusSpecialReady && (
+            <>
+              <span className="text-slate-500 text-xs" aria-hidden="true">
+                ·
+              </span>
+              <span className="font-pixel text-[8px] sm:text-[10px] text-yellow-300 pixel-text-shadow animate-arcade-blink">
+                BÔNUS: ESPECIAL 100%!
+              </span>
+            </>
+          )}
         </header>
 
         {/* Center P1 vs P2 Clash Row */}

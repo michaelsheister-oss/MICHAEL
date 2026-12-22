@@ -35,6 +35,11 @@ export const SPECIAL_VOICES: Record<
     pitch: 0.8,
     rate: 1.15,
   },
+  loira: {
+    text: 'ONDA DE ALMAS!',
+    pitch: 1.48,
+    rate: 0.92,
+  },
 };
 
 export type BgmTrack = 'select' | 'fight';
@@ -263,32 +268,6 @@ class RetroAudioEngine {
   }
 
   /**
-   * Narrates funny Brazilian arcade commentary ("NARRADOR ZOEIRO") in pt-BR.
-   * NEVER interrupts a fighter's Special shout!
-   */
-  public speakNarrator(text: string) {
-    if (this.muted) return;
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    if (performance.now() < this.specialVoiceLockUntil) return;
-
-    try {
-      this.refreshVoices();
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = 'pt-BR';
-      utterance.pitch = 1.06;
-      utterance.rate = 1.18;
-      utterance.volume = 0.92;
-      if (this.cachedPtVoice) {
-        utterance.voice = this.cachedPtVoice;
-      }
-      window.speechSynthesis.speak(utterance);
-    } catch {
-      // ignore
-    }
-  }
-
-  /**
    * Background megaphone announcement for the Carro do Ovo cruising behind Rua Lambari.
    * Speaks at lower background volume and never interrupts Special shouts!
    */
@@ -470,6 +449,9 @@ class RetroAudioEngine {
           break;
         case 'michael':
           this.playMichaelPowerUp();
+          break;
+        case 'loira':
+          this.playSoulWaveScream();
           break;
       }
     }, 140);
@@ -829,6 +811,155 @@ class RetroAudioEngine {
     this.playTone(783.99, 0.54, 'sawtooth', 0.09, undefined, 0.96);
     this.playTone(130.81, 0.56, 'triangle', 0.16, undefined, 0.96);
     this.playNoise(0.42, 0.14, 5200, 0.96, 'highpass');
+  }
+
+  /**
+   * 8-bit metallic clang + sheet-metal crunch for smashing the Uno Mille!
+   */
+  public playCarHit(heavy = false) {
+    if (this.muted) return;
+    // Metallic clang resonance
+    this.playTone(heavy ? 185 : 240, heavy ? 0.14 : 0.09, 'square', heavy ? 0.2 : 0.14, 72);
+    this.playTone(heavy ? 640 : 790, 0.07, 'triangle', 0.12, 310);
+    this.playNoise(heavy ? 0.12 : 0.07, heavy ? 0.24 : 0.16, heavy ? 1600 : 2400, 0, 'bandpass');
+  }
+
+  /**
+   * 8-bit glass shatter + heavy metal tear when the Uno crosses a damage stage (75%, 50%)!
+   */
+  public playCarStageBreak() {
+    if (this.muted) return;
+    // Glass shatter sparkle burst
+    this.playNoise(0.22, 0.26, 4800, 0, 'highpass');
+    this.playTone(1680, 0.06, 'square', 0.12, 920, 0.0);
+    this.playTone(2120, 0.06, 'square', 0.11, 1140, 0.04);
+    this.playTone(1420, 0.08, 'triangle', 0.1, 680, 0.08);
+    // Low fender crunch
+    this.playTone(150, 0.18, 'sawtooth', 0.18, 48, 0.02);
+  }
+
+  /**
+   * Big arcade car wreck explosion + triumphant Bonus Clear jingle!
+   */
+  public playCarExplode() {
+    if (this.muted) return;
+    this.playNoise(0.48, 0.34, 420, 0, 'lowpass');
+    this.playNoise(0.32, 0.22, 3200, 0.04, 'highpass');
+    this.playTone(170, 0.42, 'sawtooth', 0.24, 34, 0);
+    this.playTone(115, 0.48, 'square', 0.2, 26, 0.04);
+    // Triumphant "PERFECT!" arcade fanfare chime right after the boom
+    const notes: [number, number, number][] = [
+      [523.25, 0.09, 0.42],
+      [659.25, 0.09, 0.52],
+      [783.99, 0.09, 0.62],
+      [1046.5, 0.36, 0.72],
+    ];
+    for (const [f, d, t] of notes) {
+      this.playTone(f, d, 'square', 0.14, undefined, t);
+      this.playTone(f * 0.5, d, 'triangle', 0.13, undefined, t);
+    }
+  }
+
+  /**
+   * Classic arcade "CONTINUE? 9.. 8.. 7.." countdown tick beep!
+   */
+  public playContinueTick(urgent = false) {
+    if (this.muted) return;
+    this.playTone(urgent ? 587.33 : 440, 0.09, 'square', 0.14, urgent ? 440 : 330);
+    this.playTone(urgent ? 293.66 : 220, 0.11, 'triangle', 0.13);
+  }
+
+  /**
+   * Classic arcade coin-insert / "TRY AGAIN!" confirm fanfare!
+   */
+  public playContinueConfirm() {
+    if (this.muted) return;
+    this.playTone(987.77, 0.08, 'square', 0.17, undefined, 0);
+    this.playTone(1318.51, 0.24, 'square', 0.18, undefined, 0.08);
+    this.playTone(659.25, 0.22, 'triangle', 0.15, undefined, 0.08);
+  }
+
+  /**
+   * Classic arcade 8-bit WARNING siren ("WARNING! CHALLENGER APPROACHING!")
+   */
+  public playWarningSiren() {
+    if (this.muted) return;
+    for (let i = 0; i < 2; i++) {
+      const t = i * 0.52;
+      this.playTone(440, 0.24, 'sawtooth', 0.16, 980, t);
+      this.playTone(330, 0.24, 'square', 0.11, 740, t);
+      this.playTone(980, 0.24, 'sawtooth', 0.14, 420, t + 0.24);
+      this.playTone(740, 0.24, 'square', 0.1, 310, t + 0.24);
+    }
+  }
+
+  /**
+   * Ghostly Web Speech API intro line for Loira do Bonfim + eerie haunted chime!
+   */
+  public speakLoiraIntro() {
+    if (this.muted) return;
+    this.playTone(659.25, 0.45, 'triangle', 0.12, 622.25, 0);
+    this.playTone(932.33, 0.55, 'sine', 0.1, 880, 0.08);
+    this.playNoise(0.45, 0.08, 1200, 0, 'bandpass', 480);
+
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    try {
+      this.refreshVoices();
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance('Vamos dar uma voltinha no Bonfim?!');
+      utterance.lang = 'pt-BR';
+      utterance.pitch = 1.44;
+      utterance.rate = 0.84;
+      utterance.volume = 0.96;
+      if (this.cachedPtVoice) utterance.voice = this.cachedPtVoice;
+      window.speechSynthesis.speak(utterance);
+    } catch {
+      // ignore
+    }
+  }
+
+  /**
+   * Ethereal ghost teleport vanish/reappear swoosh!
+   */
+  public playGhostTeleport() {
+    if (this.muted) return;
+    this.playNoise(0.26, 0.16, 2200, 0, 'bandpass', 600);
+    this.playTone(980, 0.16, 'sine', 0.12, 340, 0);
+    this.playTone(380, 0.16, 'triangle', 0.12, 1180, 0.14);
+  }
+
+  /**
+   * Spectral flying skull cast SFX!
+   */
+  public playSpectralCast() {
+    if (this.muted) return;
+    this.playTone(780, 0.18, 'triangle', 0.13, 310, 0);
+    this.playTone(1120, 0.12, 'sine', 0.09, 520, 0.04);
+    this.playNoise(0.14, 0.12, 2600, 0, 'bandpass', 900);
+  }
+
+  /**
+   * Supernatural scream + soul torrent roar for ONDA DE ALMAS!
+   */
+  public playSoulWaveScream() {
+    if (this.muted) return;
+    this.playTone(540, 0.48, 'sawtooth', 0.16, 1380, 0);
+    this.playTone(1380, 0.42, 'sine', 0.14, 420, 0.34);
+    this.playTone(140, 0.55, 'triangle', 0.18, 52, 0);
+    this.playNoise(0.65, 0.22, 1800, 0.06, 'bandpass', 540);
+  }
+
+  /**
+   * Rising sparkling cyan soul-ascension arpeggio when Loira do Bonfim is defeated!
+   */
+  public playBossDissolve() {
+    if (this.muted) return;
+    const notes = [523.25, 659.25, 783.99, 987.77, 1174.66, 1567.98, 2093.0];
+    notes.forEach((f, i) => {
+      this.playTone(f, 0.22, 'triangle', 0.12, f * 1.06, i * 0.07);
+      this.playTone(f * 0.5, 0.22, 'sine', 0.08, undefined, i * 0.07);
+    });
+    this.playNoise(0.55, 0.14, 3400, 0, 'highpass');
   }
 
   // ==========================================================================

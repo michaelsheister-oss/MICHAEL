@@ -109,13 +109,40 @@ export const FIGHTERS: FighterConfig[] = [
   },
 ];
 
-export const FIGHTER_MAP: Record<FighterId, FighterConfig> = FIGHTERS.reduce(
-  (acc, f) => {
-    acc[f.id] = f;
-    return acc;
-  },
-  {} as Record<FighterId, FighterConfig>
-);
+export const LOIRA_BOSS: FighterConfig = {
+  id: 'loira',
+  name: 'LOIRA DO BONFIM',
+  nickname: 'O Terror do Cemitério',
+  pow: 5,
+  spd: 5,
+  def: 5,
+  specialName: 'ONDA DE ALMAS',
+  specialShort: 'ONDA DE ALMAS',
+  specialBanner: 'ESPECIAL: ONDA DE ALMAS!',
+  specialDesc: 'Teleporte fantasma, projéteis espectrais e uma rajada sobrenatural de almas e caveiras.',
+  accentColor: '#22d3ee',
+  portraitBg: '#082f49',
+  moveSpeed: 152,
+  jumpForce: 340,
+  punchDamage: 12,
+  kickDamage: 20,
+  defenseFactor: 0.92,
+  width: 34,
+  height: 70,
+  isBoss: true,
+  maxHp: 300,
+};
+
+export const FIGHTER_MAP: Record<FighterId, FighterConfig> = {
+  ...FIGHTERS.reduce(
+    (acc, f) => {
+      acc[f.id] = f;
+      return acc;
+    },
+    {} as Record<FighterId, FighterConfig>
+  ),
+  loira: LOIRA_BOSS,
+};
 
 const WINS_STORAGE_KEY = 'amigos_de_luta_career_wins_v1';
 
@@ -126,6 +153,7 @@ export function loadCareerWins(): Record<FighterId, number> {
     samuel: 0,
     paulo: 0,
     michael: 0,
+    loira: 0,
   };
   try {
     const raw = window.localStorage.getItem(WINS_STORAGE_KEY);

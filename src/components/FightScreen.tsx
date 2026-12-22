@@ -1,5 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Maximize2, Minimize2, Pause, Play, RotateCcw, Users, Volume2, VolumeX } from 'lucide-react';
+import {
+  Maximize2,
+  Minimize2,
+  Pause,
+  Play,
+  RotateCcw,
+  Skull,
+  Users,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import { retroAudio } from '../game/audio';
 import { createEmptyInput, FightEngine } from '../game/engine';
 import { STAGE_H, STAGE_W } from '../game/pixelArt';
@@ -11,9 +21,16 @@ import { VictoryScreen } from './VictoryScreen';
 interface FightScreenProps {
   p1Id: FighterId;
   p2Id: FighterId;
+  initialP1Special?: number;
+  matchIndex: number;
+  totalMatches: number;
+  stageLabel: string;
+  tournamentScore: number;
   muted: boolean;
   onToggleMute: () => void;
-  onRematch: () => void;
+  onAdvanceAfterWin: (earnedScore: number) => void;
+  onRetrySameMatch: () => void;
+  onRestartTournament: () => void;
   onBackToSelect: () => void;
 }
 
@@ -88,13 +105,16 @@ const SegmentedSpecialBar: React.FC<{
   const filled = Math.floor((special / 100) * SPECIAL_SEGMENTS);
   const isBlueTheme = fighterId === 'vinicius';
   const isGoldTheme = fighterId === 'michael';
+  const isGhostTheme = fighterId === 'loira';
 
   const segs = Array.from({ length: SPECIAL_SEGMENTS }, (_, i) => {
     const idx = mirrored ? i : i;
     const active = superMode || idx < filled;
     let col = 'bg-slate-900/90';
     if (active) {
-      if (superMode || isGoldTheme) {
+      if (isGhostTheme) {
+        col = 'bg-gradient-to-b from-cyan-100 via-cyan-400 to-teal-600';
+      } else if (superMode || isGoldTheme) {
         col = 'bg-gradient-to-b from-yellow-200 via-amber-400 to-orange-500';
       } else if (isBlueTheme) {
         col = 'bg-gradient-to-b from-sky-200 via-sky-400 to-blue-600';
@@ -118,7 +138,11 @@ const SegmentedSpecialBar: React.FC<{
   return (
     <div
       className={`h-2.5 sm:h-4 w-20 sm:w-32 bg-slate-950 border-2 border-black outline outline-1 p-[1px] shadow-[0_2px_0_#000] ${
-        ready || superMode ? 'outline-yellow-300' : 'outline-slate-300'
+        ready || superMode
+          ? isGhostTheme
+            ? 'outline-cyan-300'
+            : 'outline-yellow-300'
+          : 'outline-slate-300'
       }`}
     >
       <div className="w-full h-full flex">{segs}</div>
@@ -132,15 +156,23 @@ function getSpecialHudLabel(id: FighterId, ready: boolean, superMode: boolean): 
   if (id === 'lucas') return ready ? 'METEORO DE PETECA!' : 'METEORO DE PETECA';
   if (id === 'vinicius') return ready ? 'ESPECIAL: ONDA PEIXE!' : 'ESPECIAL: ONDA PEIXE';
   if (id === 'samuel') return ready ? 'ESPECIAL: CABEÇADA!' : 'ESPECIAL: CABEÇA';
+  if (id === 'loira') return ready ? 'ONDA DE ALMAS!' : 'ONDA DE ALMAS';
   return ready ? 'SUPER MODE READY!' : 'SUPER MODE';
 }
 
 export const FightScreen: React.FC<FightScreenProps> = ({
   p1Id,
   p2Id,
+  initialP1Special = 0,
+  matchIndex,
+  totalMatches,
+  stageLabel,
+  tournamentScore,
   muted,
   onToggleMute,
-  onRematch,
+  onAdvanceAfterWin,
+  onRetrySameMatch,
+  onRestartTournament,
   onBackToSelect,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -173,7 +205,7 @@ export const FightScreen: React.FC<FightScreenProps> = ({
   };
 
   const [hud, setHud] = useState<HudSnapshot>(() => {
-    const initEngine = new FightEngine(p1Id, p2Id);
+    const initEngine = new FightEngine(p1Id, p2Id, initialP1Special);
     engineRef.current = initEngine;
     return initEngine.getHudSnapshot();
   });
@@ -307,7 +339,7 @@ export const FightScreen: React.FC<FightScreenProps> = ({
     retroAudio.setBgmTension(false);
     retroAudio.playMenuConfirm();
     setPaused(false);
-    onRematch();
+    onRetrySameMatch();
   };
 
   const formatWins = (n: number) => String(n).padStart(2, '0');
@@ -449,9 +481,15 @@ export const FightScreen: React.FC<FightScreenProps> = ({
               )}
             </div>
 
-            {/* PLAYER 2 / CPU HUD (RIGHT - MIRRORED) */}
+            {/* PLAYER 2 / CPU OR SECRET FINAL BOSS HUD (RIGHT - MIRRORED) */}
             <div className="flex flex-row-reverse items-start gap-2 sm:gap-3 min-w-0">
-              <div className="landscape-compact-hud-portrait w-12 h-12 sm:w-20 sm:h-20 shrink-0 rounded-[4px] border-[3px] border-white outline outline-2 outline-black shadow-[0_4px_0_#000] bg-slate-900 overflow-hidden">
+              <div
+                className={`landscape-compact-hud-portrait w-12 h-12 sm:w-20 sm:h-20 shrink-0 rounded-[4px] border-[3px] outline outline-2 outline-black bg-slate-900 overflow-hidden ${
+                  hud.p2.isBoss
+                    ? 'border-cyan-300 shadow-[0_4px_0_#000,0_0_16px_rgba(34,211,238,0.65)]'
+                    : 'border-white shadow-[0_4px_0_#000]'
+                }`}
+              >
                 <FighterPortrait
                   id={hud.p2.id}
                   className="w-full h-full"
@@ -461,16 +499,38 @@ export const FightScreen: React.FC<FightScreenProps> = ({
               </div>
 
               <div className="flex-1 min-w-0">
-                <div className="font-pixel text-[11px] sm:text-base text-white pixel-text-shadow leading-none mb-1 text-right truncate">
-                  {hud.p2.name}
+                <div className="flex items-center justify-end gap-1.5 mb-1">
+                  {hud.p2.isBoss && (
+                    <Skull
+                      aria-hidden="true"
+                      className="w-3.5 h-3.5 sm:w-5 sm:h-5 text-cyan-300 drop-shadow-[0_2px_0_#000] shrink-0"
+                    />
+                  )}
+                  <div
+                    className={`font-pixel text-[10px] sm:text-base pixel-text-shadow leading-none text-right truncate ${
+                      hud.p2.isBoss ? 'text-cyan-200' : 'text-white'
+                    }`}
+                  >
+                    {hud.p2.name}
+                  </div>
                 </div>
 
-                <SegmentedHpBar
-                  hp={hud.p2.hp}
-                  displayHp={hud.p2.displayHp}
-                  maxHp={hud.p2.maxHp}
-                  mirrored
-                />
+                <div className="flex items-center gap-1.5">
+                  {hud.p2.isBoss && (
+                    <Skull
+                      aria-hidden="true"
+                      className="w-4 h-4 sm:w-5 sm:h-5 text-cyan-300 drop-shadow-[0_2px_0_#000] shrink-0"
+                    />
+                  )}
+                  <div className="flex-1 min-w-0">
+                    <SegmentedHpBar
+                      hp={hud.p2.hp}
+                      displayHp={hud.p2.displayHp}
+                      maxHp={hud.p2.maxHp}
+                      mirrored
+                    />
+                  </div>
+                </div>
 
                 <div className="mt-1 sm:mt-1.5 flex flex-row-reverse items-center gap-1.5 sm:gap-2">
                   <SegmentedSpecialBar
@@ -482,11 +542,15 @@ export const FightScreen: React.FC<FightScreenProps> = ({
                   />
                   <span
                     className={`font-pixel text-[7px] sm:text-[10px] pixel-text-shadow whitespace-nowrap ${
-                      hud.p2.id === 'vinicius'
-                        ? 'text-sky-300'
-                        : hud.p2.specialReady || hud.p2.superMode
-                          ? 'text-yellow-300 animate-arcade-blink'
-                          : 'text-amber-300'
+                      hud.p2.id === 'loira'
+                        ? hud.p2.specialReady
+                          ? 'text-cyan-200 animate-arcade-blink'
+                          : 'text-cyan-300'
+                        : hud.p2.id === 'vinicius'
+                          ? 'text-sky-300'
+                          : hud.p2.specialReady || hud.p2.superMode
+                            ? 'text-yellow-300 animate-arcade-blink'
+                            : 'text-amber-300'
                     }`}
                   >
                     {getSpecialHudLabel(hud.p2.id, hud.p2.specialReady, hud.p2.superMode)}
@@ -538,26 +602,36 @@ export const FightScreen: React.FC<FightScreenProps> = ({
           )
         )}
 
-        {/* NARRADOR ZOEIRO COMIC BALLOON (1.5s top-center arcade commentary — never covers fighters or super shouts) */}
-        {hud.narratorText &&
-          !hud.superShout &&
-          hud.phase === 'fighting' && (
-            <div className="pointer-events-none absolute inset-x-0 top-[20%] sm:top-[19%] z-25 flex justify-center px-4">
-              <div className="relative bg-amber-300 border-[3px] border-black px-3 sm:px-4 py-1.5 sm:py-2 shadow-[4px_4px_0_#000] -rotate-1 max-w-[88%]">
-                <div className="font-pixel text-[9px] sm:text-xs md:text-sm text-slate-950 tracking-wide text-center leading-snug">
-                  &ldquo;{hud.narratorText}&rdquo;
-                </div>
-                <div className="absolute -bottom-2 left-1/2 -translate-x-1/2 w-3 h-3 bg-amber-300 border-r-[3px] border-b-[3px] border-black rotate-45" />
+        {/* LOIRA DO BONFIM GHOSTLY INTRO SPEECH BALLOON */}
+        {hud.bossIntroText && hud.phase === 'intro' && (
+          <div className="pointer-events-none absolute right-4 sm:right-14 top-[26%] sm:top-[24%] z-30 max-w-[230px] sm:max-w-xs">
+            <div className="relative bg-[#071528]/95 border-[3px] border-cyan-300 outline outline-2 outline-black px-3 py-2 sm:px-4 sm:py-3 shadow-[0_5px_0_#000,0_0_24px_rgba(34,211,238,0.65)]">
+              <div className="flex items-center gap-1.5 font-pixel text-[7px] sm:text-[8.5px] text-cyan-300 mb-1 tracking-wider">
+                <Skull className="w-3 h-3 shrink-0" />
+                <span>LOIRA DO BONFIM:</span>
               </div>
+              <p className="font-pixel text-[9px] sm:text-xs text-white leading-relaxed pixel-text-shadow">
+                “{hud.bossIntroText}”
+              </p>
+              <div
+                aria-hidden="true"
+                className="absolute -bottom-3 right-8 w-4 h-3 bg-cyan-300"
+                style={{ clipPath: 'polygon(0 0, 100% 0, 50% 100%)' }}
+              />
             </div>
-          )}
+          </div>
+        )}
 
         {/* BOTTOM VIEWFINDER CORNER BRACKETS + STAGE 1: RUA LAMBARI + LAMBARI FIGHTERS */}
         <div className="pointer-events-none absolute bottom-2 left-3 w-5 h-5 border-b-2 border-l-2 border-white/75 z-10" />
         <div className="pointer-events-none absolute bottom-2 right-3 w-5 h-5 border-b-2 border-r-2 border-white/75 z-10" />
         <div className="pointer-events-none absolute bottom-1.5 sm:bottom-3 inset-x-0 z-10 flex flex-col items-center leading-tight">
-          <span className="font-pixel text-[8.5px] sm:text-sm text-white pixel-text-shadow tracking-wider">
-            STAGE 1: RUA LAMBARI
+          <span
+            className={`font-pixel text-[8.5px] sm:text-sm pixel-text-shadow tracking-wider ${
+              hud.isHauntedNight ? 'text-cyan-200' : 'text-white'
+            }`}
+          >
+            {stageLabel} · RUA LAMBARI{hud.isHauntedNight ? ' (NOITE ASSOMBRADA)' : ''}
           </span>
           <span className="font-pixel text-[6px] sm:text-[8px] text-amber-300/95 pixel-text-shadow tracking-widest mt-0.5">
             LAMBARI FIGHTERS
@@ -615,7 +689,7 @@ export const FightScreen: React.FC<FightScreenProps> = ({
           </div>
         )}
 
-        {/* STREET FIGHTER II-STYLE POST-MATCH VICTORY SCREEN WITH TYPEWRITER QUOTES */}
+        {/* POST-MATCH VICTORY / TRY AGAIN (CONTINUE) / CHAMPION SCREEN */}
         {hud.phase === 'match_over' && hud.winnerSlot && (
           <VictoryScreen
             winnerSlot={hud.winnerSlot}
@@ -625,8 +699,23 @@ export const FightScreen: React.FC<FightScreenProps> = ({
             }
             p1Wins={hud.p1.wins}
             p2Wins={hud.p2.wins}
+            matchIndex={matchIndex}
+            totalMatches={totalMatches}
+            stageLabel={stageLabel}
+            tournamentScore={
+              tournamentScore +
+              (hud.winnerSlot === 1
+                ? 1500 + (hud.matchStats?.p1Hits ?? 0) * 50 + (hud.matchStats?.p1Specials ?? 0) * 200
+                : 0)
+            }
             matchStats={hud.matchStats}
-            onRematch={handleRestartMatch}
+            onAdvanceAfterWin={() => {
+              const earned =
+                1500 + (hud.matchStats?.p1Hits ?? 0) * 50 + (hud.matchStats?.p1Specials ?? 0) * 200;
+              onAdvanceAfterWin(earned);
+            }}
+            onRetrySameMatch={handleRestartMatch}
+            onRestartTournament={onRestartTournament}
             onBackToSelect={onBackToSelect}
           />
         )}

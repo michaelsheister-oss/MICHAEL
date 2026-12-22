@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { drawFighterPortrait } from '../game/pixelArt';
+import { spriteManager } from '../game/spriteManager';
 import { FighterId } from '../game/types';
 
 interface FighterPortraitProps {
@@ -15,7 +16,9 @@ export const FighterPortrait: React.FC<FighterPortraitProps> = ({
   redStarOverride = false,
   mirrored = false,
 }) => {
-  const [imgFailed, setImgFailed] = useState(false);
+  const isCanvasOnly = id === 'loira';
+  const [imgFailed, setImgFailed] = useState(isCanvasOnly);
+  const [sheetTick, setSheetTick] = useState(0);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const src =
@@ -24,24 +27,32 @@ export const FighterPortrait: React.FC<FighterPortraitProps> = ({
       : `/assets/portraits/${id}.png`;
 
   useEffect(() => {
-    setImgFailed(false);
-  }, [src]);
+    setImgFailed(isCanvasOnly);
+  }, [src, isCanvasOnly]);
 
   useEffect(() => {
-    if (!imgFailed) return;
+    if (!isCanvasOnly && !imgFailed) return;
+    if (id === 'loira') {
+      void spriteManager.loadLoiraSheet();
+    }
+    return spriteManager.subscribe(() => setSheetTick((t) => t + 1));
+  }, [id, isCanvasOnly, imgFailed]);
+
+  useEffect(() => {
+    if (!imgFailed && !isCanvasOnly) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     drawFighterPortrait(ctx, id, canvas.width, canvas.height, redStarOverride);
-  }, [imgFailed, id, redStarOverride]);
+  }, [imgFailed, isCanvasOnly, id, redStarOverride, sheetTick]);
 
-  if (imgFailed) {
+  if (imgFailed || isCanvasOnly) {
     return (
       <canvas
         ref={canvasRef}
-        width={72}
-        height={72}
+        width={96}
+        height={96}
         className={`pixel-canvas block ${mirrored ? 'scale-x-[-1]' : ''} ${className}`}
         aria-label={`Retrato de ${id}`}
       />

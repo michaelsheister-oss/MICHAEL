@@ -1,4 +1,4 @@
-export type FighterId = 'lucas' | 'vinicius' | 'samuel' | 'paulo' | 'michael';
+export type FighterId = 'lucas' | 'vinicius' | 'samuel' | 'paulo' | 'michael' | 'loira';
 
 export type FighterState =
   | 'idle'
@@ -34,6 +34,8 @@ export interface FighterConfig {
   width: number;
   height: number;
   muscular?: boolean;
+  isBoss?: boolean;
+  maxHp?: number;
 }
 
 export interface InputState {
@@ -83,6 +85,8 @@ export interface FighterRuntime {
   consecutiveHitsTaken: number;
   wasLaunched: boolean;
   specialDamageDealt: number;
+  teleportPhase?: 'none' | 'vanish' | 'reappear';
+  teleportTimer?: number;
   wins: number;
   stats: {
     hitsLanded: number;
@@ -91,7 +95,11 @@ export interface FighterRuntime {
   };
 }
 
-export type ProjectileKind = 'peteca_meteor' | 'peteca_explosion';
+export type ProjectileKind =
+  | 'peteca_meteor'
+  | 'peteca_explosion'
+  | 'spectral_skull'
+  | 'soul_wave';
 
 export interface Projectile {
   id: number;
@@ -200,7 +208,8 @@ export interface HudSnapshot {
   specialBannerSlot: 1 | 2 | null;
   superShout: string;
   superShoutSlot: 1 | 2 | null;
-  narratorText: string;
+  bossIntroText: string;
+  isHauntedNight: boolean;
   p1: {
     id: FighterId;
     name: string;
@@ -226,6 +235,7 @@ export interface HudSnapshot {
     specialShort: string;
     superMode: boolean;
     redStarShirt: boolean;
+    isBoss: boolean;
     wins: number;
     combo: number;
   };
