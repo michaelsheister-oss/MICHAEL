@@ -63,6 +63,7 @@ class RetroAudioEngine {
   // Speech state
   private speechUnlocked = false;
   private cachedPtVoice: SpeechSynthesisVoice | null = null;
+  private specialVoiceLockUntil = 0;
 
   constructor() {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -250,6 +251,87 @@ class RetroAudioEngine {
       utterance.lang = 'pt-BR';
       utterance.pitch = cfg.pitch;
       utterance.rate = cfg.rate;
+      utterance.volume = 1.0;
+      if (this.cachedPtVoice) {
+        utterance.voice = this.cachedPtVoice;
+      }
+      this.specialVoiceLockUntil = performance.now() + 1450;
+      window.speechSynthesis.speak(utterance);
+    } catch {
+      // ignore if speech synthesis is unavailable
+    }
+  }
+
+  /**
+   * Narrates funny Brazilian arcade commentary ("NARRADOR ZOEIRO") in pt-BR.
+   * NEVER interrupts a fighter's Special shout!
+   */
+  public speakNarrator(text: string) {
+    if (this.muted) return;
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    if (performance.now() < this.specialVoiceLockUntil) return;
+
+    try {
+      this.refreshVoices();
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = 'pt-BR';
+      utterance.pitch = 1.06;
+      utterance.rate = 1.18;
+      utterance.volume = 0.92;
+      if (this.cachedPtVoice) {
+        utterance.voice = this.cachedPtVoice;
+      }
+      window.speechSynthesis.speak(utterance);
+    } catch {
+      // ignore
+    }
+  }
+
+  /**
+   * Background megaphone announcement for the Carro do Ovo cruising behind Rua Lambari.
+   * Speaks at lower background volume and never interrupts Special shouts!
+   */
+  public speakEggCar() {
+    if (this.muted) return;
+    // Play a quiet classic 8-bit megaphone horn melody right as the egg car rolls in!
+    this.playTone(523.25, 0.08, 'triangle', 0.06, undefined, 0);
+    this.playTone(659.25, 0.08, 'triangle', 0.06, undefined, 0.09);
+    this.playTone(783.99, 0.14, 'triangle', 0.065, undefined, 0.18);
+
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    if (performance.now() < this.specialVoiceLockUntil) return;
+
+    try {
+      this.refreshVoices();
+      const utterance = new SpeechSynthesisUtterance('Olha o carro do ovo passando na sua rua!');
+      utterance.lang = 'pt-BR';
+      utterance.pitch = 0.92;
+      utterance.rate = 0.98;
+      utterance.volume = 0.42;
+      if (this.cachedPtVoice) {
+        utterance.voice = this.cachedPtVoice;
+      }
+      window.speechSynthesis.speak(utterance);
+    } catch {
+      // ignore
+    }
+  }
+
+  /**
+   * Narrates "[Nome 1] versus [Nome 2]!" in pt-BR for the classic arcade VS screen.
+   */
+  public speakVsAnnouncer(p1Name: string, p2Name: string) {
+    if (this.muted) return;
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+
+    try {
+      this.refreshVoices();
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(`${p1Name} versus ${p2Name}!`);
+      utterance.lang = 'pt-BR';
+      utterance.pitch = 0.86;
+      utterance.rate = 1.12;
       utterance.volume = 1.0;
       if (this.cachedPtVoice) {
         utterance.voice = this.cachedPtVoice;
@@ -570,6 +652,50 @@ class RetroAudioEngine {
     this.playTone(783.99, 0.14, 'square', 0.14, undefined, 0.12);
   }
 
+  public playTypewriterBlip() {
+    this.playTone(740, 0.028, 'square', 0.038, 660);
+  }
+
+  public playBonusDrop() {
+    // Crisp retro chime announcing a bonus item dropping onto Rua Lambari
+    this.playTone(659.25, 0.06, 'triangle', 0.11, 880, 0);
+    this.playTone(987.77, 0.09, 'square', 0.08, 1318.5, 0.05);
+  }
+
+  public playBonusPickup(kind: 'espetinho' | 'energetico') {
+    if (kind === 'espetinho') {
+      // Classic 8-bit coin ding (B5 -> E6) + warm healing power-up arpeggio
+      this.playTone(987.77, 0.075, 'square', 0.16, undefined, 0);
+      this.playTone(1318.51, 0.18, 'square', 0.17, undefined, 0.065);
+      this.playTone(659.25, 0.07, 'triangle', 0.13, undefined, 0.065);
+      this.playTone(830.61, 0.07, 'triangle', 0.13, undefined, 0.12);
+      this.playTone(987.77, 0.11, 'triangle', 0.14, undefined, 0.175);
+      this.playTone(1318.51, 0.16, 'triangle', 0.14, undefined, 0.23);
+    } else {
+      // Electric 8-bit energy coin + hyper rising special-charge power-up!
+      const notes = [523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98];
+      notes.forEach((n, i) => {
+        this.playTone(n, 0.07, 'square', 0.14, undefined, i * 0.042);
+        this.playTone(n * 0.5, 0.07, 'triangle', 0.1, undefined, i * 0.042);
+      });
+    }
+  }
+
+  public playDogBark() {
+    // Crisp retro 8-bit double bark ("AU! AU!")
+    this.playTone(540, 0.055, 'sawtooth', 0.12, 260, 0);
+    this.playNoise(0.04, 0.09, 1600, 0, 'bandpass');
+    this.playTone(620, 0.06, 'sawtooth', 0.12, 290, 0.095);
+    this.playNoise(0.04, 0.09, 1750, 0.095, 'bandpass');
+  }
+
+  public playTripBonk() {
+    // Comic cartoon slide-whistle slip + faceplant bonk!
+    this.playTone(680, 0.09, 'triangle', 0.15, 220, 0);
+    this.playTone(185, 0.12, 'square', 0.17, 58, 0.08);
+    this.playNoise(0.11, 0.16, 520, 0.08, 'lowpass');
+  }
+
   public playWhoosh() {
     this.playNoise(0.08, 0.08, 1800);
     this.playTone(340, 0.07, 'triangle', 0.07, 130);
@@ -592,6 +718,22 @@ class RetroAudioEngine {
 
   public playJump() {
     this.playTone(200, 0.14, 'square', 0.1, 560);
+  }
+
+  public playDoubleJump() {
+    // Crisp higher-pitched 8-bit mid-air impulse chirp + light air-ring puff
+    this.playTone(380, 0.11, 'square', 0.11, 940);
+    this.playTone(540, 0.08, 'triangle', 0.08, 1180, 0.02);
+    this.playNoise(0.06, 0.07, 2800, 0, 'bandpass');
+  }
+
+  public playSpecialReady() {
+    // Classic 8-bit "SPECIAL MAX / READY!" alert chime when bar hits 100%
+    this.playTone(880, 0.055, 'square', 0.14, undefined, 0);
+    this.playTone(1108.73, 0.055, 'square', 0.14, undefined, 0.05);
+    this.playTone(1318.51, 0.065, 'square', 0.15, undefined, 0.1);
+    this.playTone(1760, 0.16, 'square', 0.16, undefined, 0.155);
+    this.playTone(880, 0.16, 'triangle', 0.12, undefined, 0.155);
   }
 
   public playSpecialActivate() {
@@ -624,6 +766,34 @@ class RetroAudioEngine {
     this.playTone(440, 0.14, 'sawtooth', 0.2, 220, 0);
     this.playTone(220, 0.2, 'sawtooth', 0.2, 90, 0.14);
     this.playTone(110, 0.35, 'square', 0.18, 45, 0.32);
+  }
+
+  /**
+   * Dramatic 8-bit arcade VS thunder slam + lightning crackle + power-chord brass hit!
+   */
+  public playVsImpact() {
+    if (this.muted) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    // 1. Heavy sub-bass arcade slam drop
+    this.playTone(175, 0.32, 'triangle', 0.28, 36, 0);
+    this.playTone(110, 0.38, 'sawtooth', 0.2, 28, 0.01);
+
+    // 2. Dramatic 8-bit minor power-chord stab (D3 + A3 + D4 + F4)
+    this.playTone(146.83, 0.42, 'sawtooth', 0.15, 138, 0.02);
+    this.playTone(220.0, 0.42, 'square', 0.14, undefined, 0.02);
+    this.playTone(293.66, 0.46, 'square', 0.15, undefined, 0.02);
+    this.playTone(349.23, 0.36, 'sawtooth', 0.1, undefined, 0.05);
+
+    // 3. Electric lightning crackle + rolling 8-bit thunder rumble
+    this.playNoise(0.11, 0.26, 3600, 0, 'highpass');
+    this.playNoise(0.09, 0.22, 2200, 0.09, 'bandpass');
+    this.playNoise(0.75, 0.28, 520, 0.04, 'lowpass', 110);
+    this.playNoise(0.42, 0.18, 340, 0.32, 'lowpass', 90);
+
+    // 4. Crisp high arcade glint accent
+    this.playTone(880, 0.08, 'square', 0.1, 1318.5, 0.02);
   }
 
   /**

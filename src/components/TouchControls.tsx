@@ -3,7 +3,7 @@ import { InputState } from '../game/types';
 
 type ControlAction = keyof InputState;
 type DpadDir = 'left' | 'right' | 'up' | 'down';
-type ActionBtn = 'punch' | 'kick' | 'jump' | 'special';
+type ActionBtn = 'punch' | 'kick' | 'special';
 
 interface TouchControlsProps {
   onInputChange: (action: ControlAction, pressed: boolean) => void;
@@ -454,57 +454,80 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
       </div>
 
       {/* ===================================================================
-          RIGHT SIDE: COMPACT ERGONOMIC DIAMOND ACTION BUTTONS
-          Lifted >= 78px / 16vh above bottom edge to completely clear Netlify badge!
+          RIGHT SIDE: 3-BUTTON TRIANGLE / PYRAMID LAYOUT
+          Top apex: ESPECIAL (+20% larger) | Bottom row: SOCO (left) & CHUTE (right)
+          Lifted >= 84px / 17vh above bottom edge to completely clear Netlify badge!
          =================================================================== */}
       <div
-        className="landscape-compact-actions pointer-events-auto absolute z-30 touch-none select-none w-[160px] h-[156px] sm:w-[196px] sm:h-[190px]"
+        className="landscape-compact-actions pointer-events-auto absolute z-30 touch-none select-none w-[156px] h-[164px] sm:w-[190px] sm:h-[198px]"
         style={{
-          right: 'max(12px, env(safe-area-inset-right))',
-          bottom: 'max(78px, 16vh, calc(env(safe-area-inset-bottom) + 74px))',
+          right: 'max(14px, env(safe-area-inset-right))',
+          bottom: 'max(84px, 17vh, calc(env(safe-area-inset-bottom) + 80px))',
         }}
         aria-label="Botões de ação"
       >
-        {/* PULO (Blue circle top-center) */}
+        {/* ESPECIAL (Top-center apex — ~20% larger than SOCO & CHUTE, pulses intensely at 100%!) */}
         <button
           type="button"
-          {...bindActionBtn('jump')}
-          className={`absolute left-1/2 top-0 -translate-x-1/2 flex flex-col items-center justify-center w-[50px] h-[50px] sm:w-[62px] sm:h-[62px] rounded-full border-[3px] border-black touch-none select-none cursor-pointer transition-transform duration-75 ${
-            activeSet.jump
-              ? 'bg-sky-300 scale-95 brightness-125'
-              : 'bg-gradient-to-b from-sky-300 via-blue-500 to-blue-800 hover:brightness-110'
+          {...bindActionBtn('special')}
+          disabled={!specialReady && !disabled}
+          className={`absolute left-1/2 top-0 -translate-x-1/2 flex flex-col items-center justify-center w-[68px] h-[68px] sm:w-[82px] sm:h-[82px] rounded-full border-[3px] touch-none select-none transition-transform duration-75 ${
+            specialReady
+              ? `border-white bg-gradient-to-b from-yellow-200 via-amber-500 to-red-600 cursor-pointer animate-special-ready ${
+                  activeSet.special ? 'scale-95' : ''
+                }`
+              : 'border-purple-300/60 bg-gradient-to-b from-slate-700/95 to-slate-900/95 opacity-90 cursor-not-allowed'
           }`}
-          style={{
-            boxShadow:
-              'inset 0 0 0 2px rgba(186,230,253,0.8), inset -2px -3px 0 rgba(0,0,0,0.4), 0 3px 0 #000',
-          }}
+          style={
+            !specialReady
+              ? {
+                  boxShadow:
+                    'inset 0 0 0 2px rgba(192,132,252,0.35), inset -2px -3px 0 rgba(0,0,0,0.45), 0 4px 0 #000',
+                }
+              : undefined
+          }
         >
-          <svg width="24" height="24" viewBox="0 0 28 28" className="-mt-0.5">
-            <path
-              d="M14 4L6 13h5v8h6v-8h5L14 4z"
-              fill="#e0f2fe"
+          {specialReady && (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute -inset-1.5 rounded-full border-2 border-yellow-200/90 animate-ping"
+            />
+          )}
+          <svg
+            width="28"
+            height="28"
+            viewBox="0 0 28 28"
+            className="relative z-10 w-[26px] h-[26px] sm:w-[32px] sm:h-[32px]"
+          >
+            <polygon
+              points="14,2 17.5,10 26,10.8 19.5,16.5 21.5,25 14,20.5 6.5,25 8.5,16.5 2,10.8 10.5,10"
+              fill={specialReady ? '#ffffff' : '#cbd5e1'}
               stroke="#0f172a"
-              strokeWidth="2.2"
+              strokeWidth="2"
               strokeLinejoin="round"
             />
-            <path
-              d="M6 19v4h16v-4"
-              fill="none"
-              stroke="#0f172a"
-              strokeWidth="2.4"
-              strokeLinecap="square"
-            />
           </svg>
-          <span className="pointer-events-none absolute -bottom-3 font-pixel text-[7.5px] sm:text-[9px] text-sky-100 leading-none pixel-text-shadow whitespace-nowrap">
-            PULO
+          <span
+            className={`relative z-10 font-pixel text-[8px] sm:text-[10px] leading-none pixel-text-shadow tabular-nums mt-0.5 ${
+              specialReady ? 'text-yellow-100' : 'text-amber-200'
+            }`}
+          >
+            {specialReady ? '100%' : `${Math.floor(specialPercent)}%`}
+          </span>
+          <span
+            className={`pointer-events-none absolute -bottom-4 font-pixel text-[7.5px] sm:text-[9.5px] leading-none pixel-text-shadow whitespace-nowrap ${
+              specialReady ? 'text-yellow-200 animate-arcade-blink' : 'text-slate-100'
+            }`}
+          >
+            {specialReady ? 'ESPECIAL!' : 'ESPECIAL'}
           </span>
         </button>
 
-        {/* SOCO (Red circle mid-left) */}
+        {/* SOCO (Bottom-left of triangle — generous horizontal gap from CHUTE) */}
         <button
           type="button"
           {...bindActionBtn('punch')}
-          className={`absolute left-0 top-[44%] -translate-y-1/2 flex flex-col items-center justify-center w-[54px] h-[54px] sm:w-[66px] sm:h-[66px] rounded-full border-[3px] border-black touch-none select-none cursor-pointer transition-transform duration-75 ${
+          className={`absolute left-0 bottom-[18px] sm:bottom-[20px] flex flex-col items-center justify-center w-[56px] h-[56px] sm:w-[68px] sm:h-[68px] rounded-full border-[3px] border-black touch-none select-none cursor-pointer transition-transform duration-75 ${
             activeSet.punch
               ? 'bg-red-400 scale-95 brightness-125'
               : 'bg-gradient-to-b from-rose-400 via-red-600 to-red-800 hover:brightness-110'
@@ -539,16 +562,16 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
               strokeWidth="2.2"
             />
           </svg>
-          <span className="pointer-events-none absolute -bottom-3 font-pixel text-[7.5px] sm:text-[9px] text-red-200 leading-none pixel-text-shadow whitespace-nowrap">
+          <span className="pointer-events-none absolute -bottom-4 font-pixel text-[8px] sm:text-[9.5px] text-red-200 leading-none pixel-text-shadow whitespace-nowrap">
             SOCO
           </span>
         </button>
 
-        {/* CHUTE (Gold/Yellow circle mid-right) */}
+        {/* CHUTE (Bottom-right of triangle — generous horizontal gap from SOCO) */}
         <button
           type="button"
           {...bindActionBtn('kick')}
-          className={`absolute right-0 top-[44%] -translate-y-1/2 flex flex-col items-center justify-center w-[54px] h-[54px] sm:w-[66px] sm:h-[66px] rounded-full border-[3px] border-black touch-none select-none cursor-pointer transition-transform duration-75 ${
+          className={`absolute right-0 bottom-[18px] sm:bottom-[20px] flex flex-col items-center justify-center w-[56px] h-[56px] sm:w-[68px] sm:h-[68px] rounded-full border-[3px] border-black touch-none select-none cursor-pointer transition-transform duration-75 ${
             activeSet.kick
               ? 'bg-amber-300 scale-95 brightness-125'
               : 'bg-gradient-to-b from-yellow-300 via-amber-400 to-amber-600 hover:brightness-110'
@@ -569,46 +592,8 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
             <line x1="3" y1="14" x2="6" y2="14" stroke="#78350f" strokeWidth="2" />
             <line x1="2" y1="18" x2="5" y2="18" stroke="#78350f" strokeWidth="2" />
           </svg>
-          <span className="pointer-events-none absolute -bottom-3 font-pixel text-[7.5px] sm:text-[9px] text-amber-200 leading-none pixel-text-shadow whitespace-nowrap">
+          <span className="pointer-events-none absolute -bottom-4 font-pixel text-[8px] sm:text-[9.5px] text-amber-200 leading-none pixel-text-shadow whitespace-nowrap">
             CHUTE
-          </span>
-        </button>
-
-        {/* ESPECIAL (Glowing Star Button bottom-center — label sits cleanly inside container above Netlify badge!) */}
-        <button
-          type="button"
-          {...bindActionBtn('special')}
-          disabled={!specialReady && !disabled}
-          className={`absolute left-1/2 bottom-[14px] -translate-x-1/2 flex flex-col items-center justify-center w-[56px] h-[56px] sm:w-[68px] sm:h-[68px] rounded-full border-[3px] touch-none select-none transition-transform duration-75 ${
-            specialReady
-              ? `border-yellow-200 bg-gradient-to-b from-yellow-300 via-red-600 to-purple-800 cursor-pointer animate-special-ready ${
-                  activeSet.special ? 'scale-95' : ''
-                }`
-              : 'border-purple-400/50 bg-gradient-to-b from-slate-700/90 to-slate-900/90 opacity-85 cursor-not-allowed'
-          }`}
-          style={
-            !specialReady
-              ? {
-                  boxShadow: 'inset 0 0 0 2px rgba(148,163,184,0.3), 0 3px 0 #000',
-                }
-              : undefined
-          }
-        >
-          <svg width="26" height="26" viewBox="0 0 28 28" className="-mt-0.5">
-            <polygon
-              points="14,2 17.5,10 26,10.8 19.5,16.5 21.5,25 14,20.5 6.5,25 8.5,16.5 2,10.8 10.5,10"
-              fill={specialReady ? '#fef08a' : '#94a3b8'}
-              stroke="#0f172a"
-              strokeWidth="2"
-              strokeLinejoin="round"
-            />
-          </svg>
-          <span
-            className={`pointer-events-none absolute -bottom-3.5 font-pixel text-[7.5px] sm:text-[9px] leading-none pixel-text-shadow whitespace-nowrap ${
-              specialReady ? 'text-yellow-200' : 'text-slate-200'
-            }`}
-          >
-            {specialReady ? 'ESPECIAL' : `${Math.floor(specialPercent)}%`}
           </span>
         </button>
       </div>

@@ -2,16 +2,18 @@ import { useEffect, useState } from 'react';
 import { Smartphone, X } from 'lucide-react';
 import { FightScreen } from './components/FightScreen';
 import { SelectScreen } from './components/SelectScreen';
+import { VsScreen } from './components/VsScreen';
 import { retroAudio } from './game/audio';
 import { spriteManager } from './game/spriteManager';
 import { FighterId } from './game/types';
 
-type AppScreen = 'SELECT' | 'FIGHT';
+type AppScreen = 'SELECT' | 'VS' | 'FIGHT';
 
 export default function App() {
   const [screen, setScreen] = useState<AppScreen>('SELECT');
   const [p1Id, setP1Id] = useState<FighterId>('lucas');
   const [p2Id, setP2Id] = useState<FighterId>('michael');
+  const [matchNonce, setMatchNonce] = useState<number>(0);
   const [muted, setMuted] = useState<boolean>(false);
   const [dismissPortraitHint, setDismissPortraitHint] = useState<boolean>(false);
 
@@ -94,7 +96,16 @@ export default function App() {
   const handleStartMatch = (chosenP1: FighterId, chosenP2: FighterId) => {
     setP1Id(chosenP1);
     setP2Id(chosenP2);
+    setScreen('VS');
+  };
+
+  const handleVsComplete = () => {
+    setMatchNonce((n) => n + 1);
     setScreen('FIGHT');
+  };
+
+  const handleRematch = () => {
+    setScreen('VS');
   };
 
   return (
@@ -113,12 +124,16 @@ export default function App() {
           onToggleMute={handleToggleMute}
           onStartMatch={handleStartMatch}
         />
+      ) : screen === 'VS' ? (
+        <VsScreen p1Id={p1Id} p2Id={p2Id} onComplete={handleVsComplete} />
       ) : (
         <FightScreen
+          key={matchNonce}
           p1Id={p1Id}
           p2Id={p2Id}
           muted={muted}
           onToggleMute={handleToggleMute}
+          onRematch={handleRematch}
           onBackToSelect={() => setScreen('SELECT')}
         />
       )}

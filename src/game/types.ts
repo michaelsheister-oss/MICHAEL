@@ -77,6 +77,12 @@ export interface FighterRuntime {
   hitFlash: number;
   isGrounded: boolean;
   isBlocking: boolean;
+  jumpCount: number;
+  punchCooldown: number;
+  kickCooldown: number;
+  consecutiveHitsTaken: number;
+  wasLaunched: boolean;
+  specialDamageDealt: number;
   wins: number;
   stats: {
     hitsLanded: number;
@@ -121,6 +127,42 @@ export interface AssistEntity {
   active: boolean;
 }
 
+export type BonusItemKind = 'espetinho' | 'energetico';
+
+export interface BonusItem {
+  id: number;
+  kind: BonusItemKind;
+  x: number;
+  y: number;
+  vy: number;
+  isGrounded: boolean;
+  life: number;
+  animTime: number;
+  active: boolean;
+}
+
+export interface CarameloDog {
+  active: boolean;
+  x: number;
+  y: number;
+  vx: number;
+  facing: 1 | -1;
+  animTime: number;
+  barkTimer: number;
+  hitP1: boolean;
+  hitP2: boolean;
+}
+
+export interface EggCar {
+  active: boolean;
+  x: number;
+  y: number;
+  vx: number;
+  facing: 1 | -1;
+  animTime: number;
+  noteTimer: number;
+}
+
 export interface Particle {
   x: number;
   y: number;
@@ -131,6 +173,7 @@ export interface Particle {
   life: number;
   maxLife: number;
   gravity: number;
+  shape?: 'pixel' | 'air_ring';
 }
 
 export interface ComicPopup {
@@ -157,6 +200,7 @@ export interface HudSnapshot {
   specialBannerSlot: 1 | 2 | null;
   superShout: string;
   superShoutSlot: 1 | 2 | null;
+  narratorText: string;
   p1: {
     id: FighterId;
     name: string;

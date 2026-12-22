@@ -6,12 +6,14 @@ import { STAGE_H, STAGE_W } from '../game/pixelArt';
 import { FighterId, HudSnapshot, InputState } from '../game/types';
 import { FighterPortrait } from './FighterPortrait';
 import { TouchControls } from './TouchControls';
+import { VictoryScreen } from './VictoryScreen';
 
 interface FightScreenProps {
   p1Id: FighterId;
   p2Id: FighterId;
   muted: boolean;
   onToggleMute: () => void;
+  onRematch: () => void;
   onBackToSelect: () => void;
 }
 
@@ -138,6 +140,7 @@ export const FightScreen: React.FC<FightScreenProps> = ({
   p2Id,
   muted,
   onToggleMute,
+  onRematch,
   onBackToSelect,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -303,12 +306,8 @@ export const FightScreen: React.FC<FightScreenProps> = ({
     retroAudio.stopBgm(true);
     retroAudio.setBgmTension(false);
     retroAudio.playMenuConfirm();
-    engineRef.current?.restartMatch();
     setPaused(false);
-    if (engineRef.current) {
-      setHud(engineRef.current.getHudSnapshot());
-    }
-    retroAudio.startBgm('fight', true);
+    onRematch();
   };
 
   const formatWins = (n: number) => String(n).padStart(2, '0');
@@ -539,6 +538,20 @@ export const FightScreen: React.FC<FightScreenProps> = ({
           )
         )}
 
+        {/* NARRADOR ZOEIRO COMIC BALLOON (1.5s top-center arcade commentary — never covers fighters or super shouts) */}
+        {hud.narratorText &&
+          !hud.superShout &&
+          hud.phase === 'fighting' && (
+            <div className="pointer-events-none absolute inset-x-0 top-[20%] sm:top-[19%] z-25 flex justify-center px-4">
+              <div className="relative bg-amber-300 border-[3px] border-black px-3 sm:px-4 py-1.5 sm:py-2 shadow-[4px_4px_0_#000] -rotate-1 max-w-[88%]">
+                <div className="font-pixel text-[9px] sm:text-xs md:text-sm text-slate-950 tracking-wide text-center leading-snug">
+                  &ldquo;{hud.narratorText}&rdquo;
+                </div>
+                <div className="absolute -bottom-2 left-1/2 -translate-x-1/2 w-3 h-3 bg-amber-300 border-r-[3px] border-b-[3px] border-black rotate-45" />
+              </div>
+            </div>
+          )}
+
         {/* BOTTOM VIEWFINDER CORNER BRACKETS + STAGE 1: RUA LAMBARI + LAMBARI FIGHTERS */}
         <div className="pointer-events-none absolute bottom-2 left-3 w-5 h-5 border-b-2 border-l-2 border-white/75 z-10" />
         <div className="pointer-events-none absolute bottom-2 right-3 w-5 h-5 border-b-2 border-r-2 border-white/75 z-10" />
@@ -602,72 +615,20 @@ export const FightScreen: React.FC<FightScreenProps> = ({
           </div>
         )}
 
-        {/* VICTORY / DEFEAT MATCH OVER MODAL */}
+        {/* STREET FIGHTER II-STYLE POST-MATCH VICTORY SCREEN WITH TYPEWRITER QUOTES */}
         {hud.phase === 'match_over' && hud.winnerSlot && (
-          <div className="absolute inset-0 z-40 bg-black/80 flex items-center justify-center p-4">
-            <div
-              className={`w-full max-w-md border-4 p-4 sm:p-6 text-center pixel-box ${
-                hud.winnerSlot === 1
-                  ? 'bg-gradient-to-b from-slate-900 to-amber-950/90 border-amber-400'
-                  : 'bg-gradient-to-b from-slate-900 to-red-950/90 border-red-500'
-              }`}
-            >
-              <div
-                className={`font-pixel text-xl sm:text-3xl pixel-text-shadow-lg mb-2 ${
-                  hud.winnerSlot === 1 ? 'text-amber-300' : 'text-red-400'
-                }`}
-              >
-                {hud.winnerSlot === 1 ? 'VITÓRIA!' : 'DERROTA!'}
-              </div>
-
-              <div className="flex items-center justify-center gap-4 my-3">
-                <div className="w-16 h-16 sm:w-20 sm:h-20 border-[3px] border-white outline outline-2 outline-black shadow-[0_4px_0_#000] overflow-hidden shrink-0">
-                  <FighterPortrait
-                    id={hud.winnerSlot === 1 ? hud.p1.id : hud.p2.id}
-                    className="w-full h-full"
-                    redStarOverride={
-                      hud.winnerSlot === 1 ? hud.p1.redStarShirt : hud.p2.redStarShirt
-                    }
-                  />
-                </div>
-                <div className="text-left">
-                  <div className="font-pixel text-xs sm:text-sm text-white pixel-text-shadow">
-                    {hud.winnerSlot === 1 ? hud.p1.name : hud.p2.name} VENCEU!
-                  </div>
-                  <div className="font-pixel text-[9px] sm:text-[10px] text-amber-200 mt-1.5">
-                    PLACAR: {hud.p1.wins} × {hud.p2.wins}
-                  </div>
-                  {hud.matchStats && (
-                    <div className="font-pixel-compact text-xs text-slate-300 mt-1">
-                      Golpes 1P: {hud.matchStats.p1Hits} · Especiais: {hud.matchStats.p1Specials}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={handleRestartMatch}
-                  className="flex items-center justify-center gap-2 py-2.5 px-3 bg-gradient-to-b from-amber-300 to-amber-500 border-2 border-black font-pixel text-[10px] sm:text-xs text-black hover:brightness-110 cursor-pointer whitespace-nowrap"
-                >
-                  <RotateCcw className="w-4 h-4 shrink-0" />
-                  JOGAR NOVAMENTE
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    retroAudio.playMenuMove();
-                    onBackToSelect();
-                  }}
-                  className="flex items-center justify-center gap-2 py-2.5 px-3 bg-slate-700 border-2 border-black font-pixel text-[10px] sm:text-xs text-white hover:bg-slate-600 cursor-pointer whitespace-nowrap"
-                >
-                  <Users className="w-4 h-4 shrink-0" />
-                  TROCAR LUTADOR
-                </button>
-              </div>
-            </div>
-          </div>
+          <VictoryScreen
+            winnerSlot={hud.winnerSlot}
+            winnerId={hud.winnerSlot === 1 ? hud.p1.id : hud.p2.id}
+            winnerRedStarShirt={
+              hud.winnerSlot === 1 ? hud.p1.redStarShirt : hud.p2.redStarShirt
+            }
+            p1Wins={hud.p1.wins}
+            p2Wins={hud.p2.wins}
+            matchStats={hud.matchStats}
+            onRematch={handleRestartMatch}
+            onBackToSelect={onBackToSelect}
+          />
         )}
 
         {/* Subtle CRT Scanlines */}

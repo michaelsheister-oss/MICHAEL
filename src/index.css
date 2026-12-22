@@ -104,21 +104,26 @@
   100% {
     box-shadow:
       0 0 0 2px #000,
-      0 0 12px 3px rgba(250, 204, 21, 0.9),
-      inset 0 0 8px rgba(254, 240, 138, 0.8);
+      0 0 0 4px rgba(254, 240, 138, 0.9),
+      0 0 18px 5px rgba(250, 204, 21, 0.95),
+      inset 0 0 10px rgba(254, 240, 138, 0.9);
     transform: scale(1);
+    filter: brightness(1.05);
   }
   50% {
     box-shadow:
       0 0 0 2px #000,
-      0 0 22px 6px rgba(250, 204, 21, 1),
-      inset 0 0 14px rgba(255, 255, 255, 0.95);
-    transform: scale(1.06);
+      0 0 0 6px rgba(255, 255, 255, 0.98),
+      0 0 32px 10px rgba(250, 204, 21, 1),
+      0 0 46px 14px rgba(239, 68, 68, 0.75),
+      inset 0 0 18px rgba(255, 255, 255, 1);
+    transform: scale(1.1);
+    filter: brightness(1.25);
   }
 }
 
 .animate-special-ready {
-  animation: specialPulse 0.85s ease-in-out infinite;
+  animation: specialPulse 0.62s ease-in-out infinite;
 }
 
 @keyframes arcadeBlink {
@@ -219,5 +224,228 @@
   .landscape-compact-actions {
     transform: scale(0.84);
     transform-origin: bottom right;
+  }
+
+  .landscape-compact-vs-portrait {
+    width: 104px !important;
+    height: 104px !important;
+  }
+
+  .landscape-compact-vs-badge {
+    font-size: 42px !important;
+  }
+
+  .landscape-compact-vs-name {
+    font-size: 16px !important;
+  }
+
+  .landscape-compact-victory-portrait {
+    width: 96px !important;
+    height: 96px !important;
+  }
+
+  .landscape-compact-victory-title {
+    font-size: 16px !important;
+  }
+}
+
+/* ==========================================================================
+   CLASSIC 8-BIT ARCADE VS SCREEN ANIMATIONS (COMPOSITOR-ONLY)
+   ========================================================================== */
+
+@keyframes vsSlideInLeft {
+  0% {
+    transform: translate3d(-115%, 0, 0) skewX(-6deg);
+    opacity: 0;
+  }
+  72% {
+    transform: translate3d(5%, 0, 0) skewX(2deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(0, 0, 0) skewX(0deg);
+    opacity: 1;
+  }
+}
+
+@keyframes vsSlideInRight {
+  0% {
+    transform: translate3d(115%, 0, 0) skewX(6deg);
+    opacity: 0;
+  }
+  72% {
+    transform: translate3d(-5%, 0, 0) skewX(-2deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(0, 0, 0) skewX(0deg);
+    opacity: 1;
+  }
+}
+
+@keyframes vsCenterSlam {
+  0% {
+    transform: scale(3.1) rotate(-14deg);
+    opacity: 0;
+  }
+  58% {
+    transform: scale(0.88) rotate(4deg);
+    opacity: 1;
+  }
+  80% {
+    transform: scale(1.1) rotate(-2deg);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1) rotate(-4deg);
+    opacity: 1;
+  }
+}
+
+@keyframes vsColorBlink {
+  0%,
+  45% {
+    color: #fde047;
+    text-shadow:
+      -3px -3px 0 #000,
+      3px -3px 0 #000,
+      -3px 3px 0 #000,
+      3px 3px 0 #000,
+      0 6px 0 #dc2626,
+      0 10px 0 #000,
+      0 0 24px rgba(250, 204, 21, 0.95);
+  }
+  50%,
+  95% {
+    color: #ef4444;
+    text-shadow:
+      -3px -3px 0 #000,
+      3px -3px 0 #000,
+      -3px 3px 0 #000,
+      3px 3px 0 #000,
+      0 6px 0 #facc15,
+      0 10px 0 #000,
+      0 0 26px rgba(239, 68, 68, 0.95);
+  }
+  100% {
+    color: #fde047;
+  }
+}
+
+@keyframes vsScreenShake {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  14% {
+    transform: translate3d(-9px, 6px, 0);
+  }
+  28% {
+    transform: translate3d(8px, -7px, 0);
+  }
+  42% {
+    transform: translate3d(-7px, -5px, 0);
+  }
+  58% {
+    transform: translate3d(6px, 5px, 0);
+  }
+  74% {
+    transform: translate3d(-4px, 3px, 0);
+  }
+  88% {
+    transform: translate3d(3px, -2px, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes vsImpactFlash {
+  0% {
+    opacity: 0.92;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes vsStripesMove {
+  0% {
+    transform: translate3d(0, 0, 0) skewX(-24deg);
+  }
+  100% {
+    transform: translate3d(-96px, 0, 0) skewX(-24deg);
+  }
+}
+
+@keyframes vsLightningFlicker {
+  0%,
+  12%,
+  26%,
+  100% {
+    opacity: 0.95;
+  }
+  6%,
+  19%,
+  55%,
+  72% {
+    opacity: 0.2;
+  }
+  62% {
+    opacity: 0.85;
+  }
+}
+
+.vs-slide-left {
+  animation: vsSlideInLeft 0.36s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.vs-slide-right {
+  animation: vsSlideInRight 0.36s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.vs-slam {
+  animation: vsCenterSlam 0.34s cubic-bezier(0.16, 1, 0.3, 1) 0.14s both;
+}
+
+.vs-gold-red-blink {
+  animation: vsColorBlink 0.24s steps(2, start) infinite;
+}
+
+.vs-shake {
+  animation: vsScreenShake 0.44s linear 0.16s 1;
+}
+
+.vs-flash {
+  animation: vsImpactFlash 0.36s ease-out 0.15s both;
+}
+
+.vs-stripes-bg {
+  background-image: repeating-linear-gradient(
+    90deg,
+    rgba(250, 204, 21, 0.14) 0px,
+    rgba(250, 204, 21, 0.14) 16px,
+    transparent 16px,
+    transparent 48px,
+    rgba(239, 68, 68, 0.16) 48px,
+    rgba(239, 68, 68, 0.16) 64px,
+    transparent 64px,
+    transparent 96px
+  );
+  animation: vsStripesMove 0.45s linear infinite;
+}
+
+.vs-lightning {
+  animation: vsLightningFlicker 0.65s steps(3, start) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vs-slide-left,
+  .vs-slide-right,
+  .vs-slam,
+  .vs-gold-red-blink,
+  .vs-shake,
+  .vs-stripes-bg,
+  .vs-lightning {
+    animation: none !important;
   }
 }

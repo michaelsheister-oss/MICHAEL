@@ -51,7 +51,7 @@ const SHEET_CONFIG: Record<
   },
 };
 
-const STAGE_BG_URL = '/assets/stages/cenario_lambari.png?v=1';
+const STAGE_BG_URL = '/assets/stages/cenario_lambari.png?v=2';
 
 const ROW_KEYS: AnimationRowKey[] = [
   'idle',

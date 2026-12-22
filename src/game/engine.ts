@@ -1,6 +1,9 @@
 import { retroAudio, SPECIAL_VOICES } from './audio';
 import { FIGHTER_MAP, recordCareerWin } from './fighters';
 import {
+  drawBonusItem,
+  drawCarameloDog,
+  drawEggCar,
   drawRuaLambariStage,
   drawEffects,
   drawFighterSprite,
@@ -10,10 +13,15 @@ import {
   GROUND_Y,
   STAGE_H,
   STAGE_W,
+  WORLD_W,
 } from './pixelArt';
 import {
   AssistEntity,
+  BonusItem,
+  BonusItemKind,
+  CarameloDog,
   ComicPopup,
+  EggCar,
   FighterId,
   FighterRuntime,
   HudSnapshot,
@@ -24,9 +32,16 @@ import {
 } from './types';
 
 const GRAVITY = 900;
-const STAGE_LEFT = 28;
-const STAGE_RIGHT = STAGE_W - 28;
-const MAX_HP = 100;
+// Safe lateral margin (95px on 480px logical canvas ~= 190px on 960px screen) keeps fighters clear of left D-pad & right action buttons!
+const MOBILE_SAFE_MARGIN = 92;
+const MAX_FIGHTER_SEPARATION = STAGE_W - MOBILE_SAFE_MARGIN * 2; // 296px max distance between P1 & P2
+const STAGE_LEFT = 82;
+const STAGE_RIGHT = WORLD_W - 82;
+const MAX_HP = 200;
+const MAX_SPECIAL_DAMAGE = 55;
+const PUNCH_COOLDOWN = 0.35;
+const KICK_COOLDOWN = 0.5;
+const RECOVERY_INVULN = 0.3;
 const ROUND_TIME = 99;
 const WINS_NEEDED = 2;
 
@@ -53,7 +68,7 @@ export function createFighterRuntime(
     slot,
     id,
     config,
-    x: slot === 1 ? 132 : STAGE_W - 132,
+    x: slot === 1 ? WORLD_W / 2 - 96 : WORLD_W / 2 + 96,
     y: GROUND_Y,
     vx: 0,
     vy: 0,
@@ -61,7 +76,7 @@ export function createFighterRuntime(
     hp: MAX_HP,
     maxHp: MAX_HP,
     displayHp: MAX_HP,
-    special: 25,
+    special: 0,
     state: 'idle',
     stateTimer: 0,
     stateDuration: 0,
@@ -79,6 +94,12 @@ export function createFighterRuntime(
     hitFlash: 0,
     isGrounded: true,
     isBlocking: false,
+    jumpCount: 0,
+    punchCooldown: 0,
+    kickCooldown: 0,
+    consecutiveHitsTaken: 0,
+    wasLaunched: false,
+    specialDamageDealt: 0,
     wins,
     stats: {
       hitsLanded: 0,
@@ -93,8 +114,18 @@ export class FightEngine {
   public p2: FighterRuntime;
   public projectiles: Projectile[] = [];
   public assists: AssistEntity[] = [];
+  public bonusItems: BonusItem[] = [];
+  public carameloDog: CarameloDog | null = null;
+  public eggCar: EggCar | null = null;
   public particles: Particle[] = [];
   public popups: ComicPopup[] = [];
+
+  private bonusItemSpawnedThisRound = false;
+  private bonusItemSpawnTime = 14;
+  private dogSpawnedThisRound = false;
+  private dogSpawnTime = 16;
+  private eggCarSpawnedThisMatch = false;
+  private eggCarMatchTimer = 10;
 
   public phase: MatchPhase = 'intro';
   public round = 1;
@@ -107,6 +138,13 @@ export class FightEngine {
   public superShout = '';
   public superShoutSlot: 1 | 2 | null = null;
   public superShoutTimer = 0;
+  public narratorText = '';
+  private narratorTimer = 0;
+  private narratorCooldown = 0;
+  private pendingSpecialNarratorTimer = 0;
+  private specialCommentQueuedThisCast = false;
+  private lowHpNarratedP1 = false;
+  private lowHpNarratedP2 = false;
   public winnerSlot: 1 | 2 | null = null;
 
   private elapsed = 0;
@@ -118,15 +156,26 @@ export class FightEngine {
   private flashAlpha = 0;
   private nextId = 1;
 
-  private p1PrevAttack = { punch: false, kick: false, jump: false, special: false };
+  // Dynamic 2D Fighting Camera (follows midpoint + subtle proximity zoom 1.0x -> 1.12x)
+  private cameraX = WORLD_W / 2;
+  private cameraZoom = 1.06;
+
+  private p1PrevAttack = { punch: false, kick: false, jump: false, up: false, special: false };
   private aiDecisionTimer = 0;
   private aiAction: 'approach' | 'retreat' | 'idle' | 'jump_in' | 'crouch' = 'approach';
   private aiBlockTimer = 0;
-  private aiAttackCooldown = 0.4;
+  private aiAttackCooldown = 0.65;
+  private aiCounterTimer = 0;
+  private aiHitsInBurst = 0;
+  private aiWantDoubleJump = false;
 
   constructor(p1Id: FighterId, p2Id: FighterId) {
     this.p1 = createFighterRuntime(1, p1Id, 0);
     this.p2 = createFighterRuntime(2, p2Id, 0);
+    this.eggCar = null;
+    this.eggCarSpawnedThisMatch = false;
+    this.eggCarMatchTimer = 7 + Math.random() * 14;
+    this.narratorCooldown = 0;
     this.startRound(1);
   }
 
@@ -136,6 +185,10 @@ export class FightEngine {
     this.p1 = createFighterRuntime(1, p1Id, 0);
     this.p2 = createFighterRuntime(2, p2Id, 0);
     this.winnerSlot = null;
+    this.eggCar = null;
+    this.eggCarSpawnedThisMatch = false;
+    this.eggCarMatchTimer = 7 + Math.random() * 14;
+    this.narratorCooldown = 0;
     this.startRound(1);
   }
 
@@ -145,14 +198,25 @@ export class FightEngine {
     const p2Wins = this.p2.wins;
     const p1Stats = { ...this.p1.stats };
     const p2Stats = { ...this.p2.stats };
+    // Preserve accumulated Special bar across rounds (Round 1 -> 2 -> 3); reset to 0% only on a brand-new match!
+    const p1CarrySpecial = roundNum > 1 ? this.p1.special : 0;
+    const p2CarrySpecial = roundNum > 1 ? this.p2.special : 0;
 
     this.p1 = createFighterRuntime(1, this.p1.id, p1Wins);
     this.p2 = createFighterRuntime(2, this.p2.id, p2Wins);
     this.p1.stats = p1Stats;
     this.p2.stats = p2Stats;
+    this.p1.special = p1CarrySpecial;
+    this.p2.special = p2CarrySpecial;
 
     this.projectiles = [];
     this.assists = [];
+    this.bonusItems = [];
+    this.bonusItemSpawnedThisRound = false;
+    this.bonusItemSpawnTime = 12 + Math.random() * 6; // Drops once per round between 12s and 18s!
+    this.carameloDog = null;
+    this.dogSpawnedThisRound = false;
+    this.dogSpawnTime = 10 + Math.random() * 15; // Caramelo dog sprints across Rua Lambari 1x per round (10s-25s)
     this.particles = [];
     this.popups = [];
     this.timer = ROUND_TIME;
@@ -165,10 +229,25 @@ export class FightEngine {
     this.superShout = '';
     this.superShoutSlot = null;
     this.superShoutTimer = 0;
+    this.narratorText = '';
+    this.narratorTimer = 0;
+    this.pendingSpecialNarratorTimer = 0;
+    this.specialCommentQueuedThisCast = false;
+    this.lowHpNarratedP1 = false;
+    this.lowHpNarratedP2 = false;
     this.superFlashTimer = 0;
     this.superFlashSlot = null;
     this.hitstop = 0;
     this.shakeTime = 0;
+    this.cameraX = WORLD_W / 2;
+    this.cameraZoom = 1.06;
+    this.aiDecisionTimer = 0.25;
+    this.aiAction = 'approach';
+    this.aiBlockTimer = 0;
+    this.aiAttackCooldown = 0.65;
+    this.aiCounterTimer = 0;
+    this.aiHitsInBurst = 0;
+    this.aiWantDoubleJump = false;
 
     retroAudio.setBgmTension(false);
     retroAudio.playRoundStart();
@@ -203,15 +282,35 @@ export class FightEngine {
         this.specialBannerSlot = null;
       }
     }
+    if (this.narratorTimer > 0) {
+      this.narratorTimer = Math.max(0, this.narratorTimer - clampedDt);
+      if (this.narratorTimer === 0) {
+        this.narratorText = '';
+      }
+    }
+    if (this.narratorCooldown > 0) {
+      this.narratorCooldown = Math.max(0, this.narratorCooldown - clampedDt);
+    }
+    if (this.pendingSpecialNarratorTimer > 0) {
+      this.pendingSpecialNarratorTimer = Math.max(0, this.pendingSpecialNarratorTimer - clampedDt);
+      if (
+        this.pendingSpecialNarratorTimer === 0 &&
+        this.superShoutTimer <= 0 &&
+        this.superFlashTimer <= 0 &&
+        this.phase === 'fighting'
+      ) {
+        this.triggerNarrator(Math.random() < 0.5 ? 'CHAMOU O SAMU!' : 'APELOU!');
+      }
+    }
 
     // Update particles & popups even during hitstop for lively feel
     this.updateParticles(clampedDt);
     this.updatePopups(clampedDt);
 
-    // Smooth HP trailing bar
+    // Smooth HP trailing bar (scaled proportionally for 200 MAX_HP)
     for (const f of [this.p1, this.p2]) {
       if (f.displayHp > f.hp) {
-        f.displayHp = Math.max(f.hp, f.displayHp - clampedDt * 42);
+        f.displayHp = Math.max(f.hp, f.displayHp - clampedDt * 84);
       } else {
         f.displayHp = f.hp;
       }
@@ -221,6 +320,9 @@ export class FightEngine {
         if (f.comboTimer === 0) f.comboCount = 0;
       }
     }
+
+    // Smooth dynamic camera always tracks midpoint & proximity zoom (even during hitstop/intro/round_over!)
+    this.updateCamera(clampedDt);
 
     // Hitstop freeze frames on big impacts
     if (this.hitstop > 0) {
@@ -247,6 +349,10 @@ export class FightEngine {
       this.p2.animTime += clampedDt;
       this.applyGravityAndBounds(this.p1, clampedDt);
       this.applyGravityAndBounds(this.p2, clampedDt);
+      // Keep the Egg Car cruising smoothly in the background if already on-screen
+      if (this.eggCar?.active) {
+        this.updateEggCar(clampedDt, false);
+      }
       this.phaseTimer -= clampedDt;
       if (this.phaseTimer <= 0) {
         if (this.p1.wins >= WINS_NEEDED || this.p2.wins >= WINS_NEEDED) {
@@ -276,23 +382,34 @@ export class FightEngine {
       return;
     }
 
+    // Continuous passive Special bar recharge: +3% per second for both fighters while active!
+    if (this.p1.state !== 'special') {
+      this.addSpecial(this.p1, 3 * clampedDt);
+    }
+    if (this.p2.state !== 'special') {
+      this.addSpecial(this.p2, 3 * clampedDt);
+    }
+
     // "TENSÃO MÁXIMA" mode (Street Fighter II style): HP < 25% or Timer <= 20s -> 170 BPM!
     const lowHp =
       this.p1.hp / this.p1.maxHp < 0.25 || this.p2.hp / this.p2.maxHp < 0.25;
     const lowTime = this.timer <= 20;
     retroAudio.setBgmTension(lowHp || lowTime);
 
-    // Edge-detect P1 attack presses
+    // Edge-detect P1 presses (independent up & jump edges make Double Jump super responsive on D-pad + PULO!)
     const p1Edges = {
       punch: p1Input.punch && !this.p1PrevAttack.punch,
       kick: p1Input.kick && !this.p1PrevAttack.kick,
-      jump: (p1Input.jump || p1Input.up) && !this.p1PrevAttack.jump,
+      jump:
+        (p1Input.jump && !this.p1PrevAttack.jump) ||
+        (p1Input.up && !this.p1PrevAttack.up),
       special: p1Input.special && !this.p1PrevAttack.special,
     };
     this.p1PrevAttack = {
       punch: p1Input.punch,
       kick: p1Input.kick,
-      jump: p1Input.jump || p1Input.up,
+      jump: p1Input.jump,
+      up: p1Input.up,
       special: p1Input.special,
     };
 
@@ -302,12 +419,23 @@ export class FightEngine {
     this.updateFighter(this.p1, this.p2, p1Input, p1Edges, clampedDt);
     this.updateFighter(this.p2, this.p1, p2Ai.input, p2Ai.edges, clampedDt);
 
-    // Pushbox separation on ground
+    // Pushbox separation on ground (free pass-through while airborne!)
     this.resolvePushboxes();
 
-    // Update projectiles & Lula assist
+    // Immediate auto-turn upon landing behind the opponent after a cross-up jump
+    if (this.p1.isGrounded && this.p1.state !== 'hurt' && this.p1.state !== 'special') {
+      this.p1.facing = this.p2.x >= this.p1.x ? 1 : -1;
+    }
+    if (this.p2.isGrounded && this.p2.state !== 'hurt' && this.p2.state !== 'special') {
+      this.p2.facing = this.p1.x >= this.p2.x ? 1 : -1;
+    }
+
+    // Update projectiles, assists, bonus items, Caramelo dog & background Egg Car
     this.updateProjectiles(clampedDt);
     this.updateAssists(clampedDt);
+    this.updateBonusItems(clampedDt);
+    this.updateCarameloDog(clampedDt);
+    this.updateEggCar(clampedDt, true);
 
     // Check melee hits
     this.checkMeleeHit(this.p1, this.p2);
@@ -335,6 +463,7 @@ export class FightEngine {
     this.aiDecisionTimer -= dt;
     this.aiAttackCooldown = Math.max(0, this.aiAttackCooldown - dt);
     this.aiBlockTimer = Math.max(0, this.aiBlockTimer - dt);
+    this.aiCounterTimer = Math.max(0, this.aiCounterTimer - dt);
 
     // Threat detection: incoming projectile, fish wave, or close attack
     const incomingProj =
@@ -343,39 +472,65 @@ export class FightEngine {
           pr.active &&
           pr.kind === 'peteca_meteor' &&
           pr.ownerSlot !== me.slot &&
-          Math.abs(pr.x - me.x) < 120
+          Math.abs(pr.x - me.x) < 125
       ) ||
       this.assists.some(
         (a) =>
           a.active &&
           a.kind === 'fish_wave' &&
           a.ownerSlot !== me.slot &&
-          Math.abs(a.x - me.x) < 135
+          Math.abs(a.x - me.x) < 140
       );
 
+    // Jump over the Caramelo Dog dashing down Rua Lambari!
+    if (
+      this.carameloDog?.active &&
+      me.isGrounded &&
+      Math.abs(this.carameloDog.x - me.x) < 92 &&
+      Math.sign(me.x - this.carameloDog.x) === this.carameloDog.facing &&
+      Math.random() < 0.14
+    ) {
+      edges.jump = true;
+      input.jump = true;
+      return { input, edges };
+    }
+
     if (incomingProj && me.isGrounded) {
-      if (Math.random() < 0.06) {
+      if (Math.random() < 0.08) {
         edges.jump = true;
         input.jump = true;
-      } else if (this.aiBlockTimer <= 0 && Math.random() < 0.45) {
-        this.aiBlockTimer = 0.35;
+        this.aiWantDoubleJump = Math.random() < 0.55;
+      } else if (this.aiBlockTimer <= 0 && Math.random() < 0.55) {
+        this.aiBlockTimer = 0.42;
       }
     }
 
+    // Reactive blocking against player's close attacks (sets up a smart counter-attack window!)
     const oppAttackingNear =
-      dist < 82 && (opp.state === 'punch' || opp.state === 'kick' || opp.state === 'special');
-    if (oppAttackingNear && this.aiBlockTimer <= 0 && Math.random() < 0.09) {
-      this.aiBlockTimer = 0.32;
+      dist < 88 && (opp.state === 'punch' || opp.state === 'kick' || opp.state === 'special');
+    if (oppAttackingNear && me.isGrounded && this.aiBlockTimer <= 0 && Math.random() < 0.22) {
+      this.aiBlockTimer = 0.34 + Math.random() * 0.14;
+      this.aiCounterTimer = 0.32;
     }
 
-    // Hold back to block if blocking timer active
+    // Hold back to block while guard timer is active
     if (this.aiBlockTimer > 0 && me.superModeTimer <= 0) {
       if (dirToOpp > 0) input.left = true;
       else input.right = true;
       return { input, edges };
     }
 
-    // Trigger CPU special when ready!
+    // Mid-air Double Jump cross-up when AI planned an aerial cross-over
+    if (!me.isGrounded && me.jumpCount === 1 && this.aiWantDoubleJump && me.vy > -35) {
+      this.aiWantDoubleJump = false;
+      edges.jump = true;
+      input.jump = true;
+      if (dirToOpp > 0) input.right = true;
+      else input.left = true;
+      return { input, edges };
+    }
+
+    // Trigger CPU special when meter is full and range is favorable
     if (
       me.special >= 100 &&
       me.isGrounded &&
@@ -384,32 +539,47 @@ export class FightEngine {
     ) {
       const goodRange =
         me.id === 'lucas'
-          ? dist > 55
+          ? dist > 60
           : me.id === 'vinicius'
-            ? dist > 55 && dist < 320
+            ? dist > 55 && dist < 310
             : me.id === 'samuel'
-              ? dist < 240
-              : dist < 260;
-      if (goodRange && Math.random() < 0.08) {
+              ? dist < 230
+              : dist < 245;
+      if (goodRange && Math.random() < 0.06) {
         edges.special = true;
         input.special = true;
-        this.aiAttackCooldown = 0.9;
+        this.aiAttackCooldown = 1.15;
+        this.aiHitsInBurst = 0;
         return { input, edges };
       }
     }
 
-    // Periodic movement decision
+    // Scramble for a nearby grounded bonus item when safe and beneficial!
+    const targetItem = this.bonusItems.find(
+      (it) =>
+        it.active &&
+        it.isGrounded &&
+        Math.abs(it.x - me.x) < 175 &&
+        ((it.kind === 'espetinho' && me.hp < me.maxHp * 0.92) ||
+          (it.kind === 'energetico' && me.special < 100))
+    );
+    if (targetItem && Math.abs(targetItem.x - me.x) <= Math.abs(targetItem.x - opp.x) + 32) {
+      if (targetItem.x > me.x + 10) input.right = true;
+      else if (targetItem.x < me.x - 10) input.left = true;
+      return { input, edges };
+    }
+
+    // Cadenced footsies movement decisions (alternates approach, breathing pauses, retreats, jump-ins)
     if (this.aiDecisionTimer <= 0) {
-      this.aiDecisionTimer = 0.25 + Math.random() * 0.4;
+      this.aiDecisionTimer = 0.38 + Math.random() * 0.44;
       const r = Math.random();
-      if (me.superModeTimer > 0) {
-        this.aiAction = 'approach';
-      } else if (dist > 135) {
-        this.aiAction = r < 0.78 ? 'approach' : r < 0.92 ? 'jump_in' : 'idle';
-      } else if (dist > 64) {
-        this.aiAction = r < 0.52 ? 'approach' : r < 0.72 ? 'idle' : r < 0.88 ? 'retreat' : 'crouch';
+      if (dist > 148) {
+        this.aiAction = r < 0.64 ? 'approach' : r < 0.80 ? 'idle' : r < 0.92 ? 'jump_in' : 'retreat';
+      } else if (dist > 72) {
+        this.aiAction =
+          r < 0.38 ? 'approach' : r < 0.64 ? 'idle' : r < 0.84 ? 'retreat' : r < 0.93 ? 'jump_in' : 'crouch';
       } else {
-        this.aiAction = r < 0.35 ? 'retreat' : r < 0.75 ? 'idle' : 'approach';
+        this.aiAction = r < 0.38 ? 'retreat' : r < 0.68 ? 'idle' : r < 0.88 ? 'approach' : 'jump_in';
       }
     }
 
@@ -425,23 +595,37 @@ export class FightEngine {
       if (me.isGrounded) {
         edges.jump = true;
         input.jump = true;
+        this.aiWantDoubleJump = dist < 115 && Math.random() < 0.55;
       }
       this.aiAction = 'approach';
     } else if (this.aiAction === 'crouch') {
       input.down = true;
     }
 
-    // Close combat attacks
-    if (dist < 76 && this.aiAttackCooldown <= 0) {
+    // Cadenced close-combat attacks (faster counter-attack after blocking, brief retreat after 2-hit bursts)
+    const readyToCounter = this.aiCounterTimer > 0 && opp.state !== 'punch' && opp.state !== 'kick';
+    if (dist < 78 && (this.aiAttackCooldown <= 0 || readyToCounter)) {
+      if (readyToCounter) {
+        this.aiCounterTimer = 0;
+      }
       const roll = Math.random();
-      if (roll < 0.48) {
+      if (roll < 0.44) {
         edges.punch = true;
         input.punch = true;
-        this.aiAttackCooldown = 0.36 + Math.random() * 0.3;
-      } else if (roll < 0.86) {
+        this.aiAttackCooldown = 0.62 + Math.random() * 0.42;
+      } else if (roll < 0.78) {
         edges.kick = true;
         input.kick = true;
-        this.aiAttackCooldown = 0.48 + Math.random() * 0.35;
+        this.aiAttackCooldown = 0.78 + Math.random() * 0.45;
+      } else {
+        // Natural feint / short pause without swinging
+        this.aiAttackCooldown = 0.36 + Math.random() * 0.25;
+      }
+
+      if (this.aiHitsInBurst >= 2) {
+        this.aiHitsInBurst = 0;
+        this.aiAction = Math.random() < 0.65 ? 'retreat' : 'idle';
+        this.aiDecisionTimer = 0.42 + Math.random() * 0.25;
       }
     }
 
@@ -457,8 +641,10 @@ export class FightEngine {
   ) {
     f.animTime += dt;
     if (f.invulnerableTimer > 0) f.invulnerableTimer = Math.max(0, f.invulnerableTimer - dt);
+    if (f.punchCooldown > 0) f.punchCooldown = Math.max(0, f.punchCooldown - dt);
+    if (f.kickCooldown > 0) f.kickCooldown = Math.max(0, f.kickCooldown - dt);
 
-    // Michael's punch flurry charge during special (no invincible aura!)
+    // Michael's punch flurry charge during special (balanced multi-hit, capped at MAX_SPECIAL_DAMAGE)
     if (f.state === 'special' && f.id === 'michael') {
       f.superPunchCooldown = Math.max(0, f.superPunchCooldown - dt);
       f.facing = opp.x >= f.x ? 1 : -1;
@@ -468,8 +654,8 @@ export class FightEngine {
       } else {
         f.vx = f.facing * 45;
       }
-      if (f.superPunchCooldown <= 0 && dist < 86) {
-        f.superPunchCooldown = 0.27;
+      if (f.superPunchCooldown <= 0 && dist < 86 && f.specialDamageDealt < MAX_SPECIAL_DAMAGE) {
+        f.superPunchCooldown = 0.28;
         f.hasHitCurrentAttack = false;
         retroAudio.playWhoosh();
       }
@@ -494,7 +680,7 @@ export class FightEngine {
       f.headScale = Math.max(1, f.headScale - dt * 5);
     }
 
-    // Decrement locked state timers (hurt, punch, kick, block)
+    // Decrement locked state timers (hurt, punch, kick)
     if (f.state === 'hurt' || f.state === 'punch' || f.state === 'kick') {
       f.stateTimer -= dt;
       if (f.state === 'hurt') {
@@ -503,6 +689,9 @@ export class FightEngine {
         f.vx *= Math.pow(0.01, dt);
       }
       if (f.stateTimer <= 0) {
+        if (f.state === 'hurt') {
+          f.consecutiveHitsTaken = 0;
+        }
         f.state = f.isGrounded ? 'idle' : 'jump';
         f.hasHitCurrentAttack = false;
       }
@@ -521,20 +710,35 @@ export class FightEngine {
       return;
     }
 
-    // Check Jump
+    // Check 1st Jump (from ground) & 2nd Jump / Salto Duplo (in mid-air!)
     if (edges.jump && f.isGrounded) {
       f.vy = -f.config.jumpForce;
       f.isGrounded = false;
+      f.jumpCount = 1;
       f.state = 'jump';
       f.isBlocking = false;
       retroAudio.playJump();
+    } else if (edges.jump && !f.isGrounded && f.jumpCount === 1) {
+      f.vy = -Math.round(f.config.jumpForce * 0.88);
+      f.jumpCount = 2;
+      f.state = 'jump';
+      f.isBlocking = false;
+      // Crisp directional burst if steering left or right during double jump cross-up
+      if (input.right && !input.left) {
+        f.vx = f.config.moveSpeed * 1.12;
+      } else if (input.left && !input.right) {
+        f.vx = -f.config.moveSpeed * 1.12;
+      }
+      this.spawnDoubleJumpEffect(f.x, f.y - 2);
+      retroAudio.playDoubleJump();
     }
 
-    // Check Punch / Kick
-    if (edges.punch) {
+    // Check Punch (350ms min cooldown) / Kick (500ms min cooldown)
+    if (edges.punch && f.punchCooldown <= 0) {
       f.state = 'punch';
-      f.stateDuration = f.superModeTimer > 0 ? 0.19 : 0.24;
+      f.stateDuration = 0.24;
       f.stateTimer = f.stateDuration;
+      f.punchCooldown = PUNCH_COOLDOWN;
       f.hasHitCurrentAttack = false;
       f.isBlocking = false;
       if (f.isGrounded) f.vx = f.facing * 24;
@@ -542,10 +746,11 @@ export class FightEngine {
       this.applyGravityAndBounds(f, dt);
       return;
     }
-    if (edges.kick) {
+    if (edges.kick && f.kickCooldown <= 0) {
       f.state = 'kick';
       f.stateDuration = 0.31;
       f.stateTimer = f.stateDuration;
+      f.kickCooldown = KICK_COOLDOWN;
       f.hasHitCurrentAttack = false;
       f.isBlocking = false;
       if (f.isGrounded) f.vx = f.facing * 32;
@@ -569,21 +774,31 @@ export class FightEngine {
     f.isBlocking = f.isGrounded && holdingBack && enemyThreatening;
 
     const speedBoost = f.superModeTimer > 0 ? 1.28 : 1;
-    if (f.isBlocking) {
+    if (!f.isGrounded) {
+      // Responsive mid-air steering (especially great for Double Jump cross-ups over the opponent!)
+      const airSpeed = f.config.moveSpeed * (f.jumpCount >= 2 ? 1.1 : 1.0) * speedBoost;
+      if (input.right && !input.left) {
+        f.vx = airSpeed;
+      } else if (input.left && !input.right) {
+        f.vx = -airSpeed;
+      } else {
+        f.vx *= Math.pow(0.18, dt);
+      }
+    } else if (f.isBlocking) {
       f.state = 'block';
       f.vx = 0;
-    } else if (input.down && f.isGrounded) {
+    } else if (input.down) {
       f.state = 'crouch';
       f.vx = 0;
     } else if (holdingForward) {
       f.vx = f.facing * f.config.moveSpeed * speedBoost;
-      if (f.isGrounded) f.state = 'walk';
+      f.state = 'walk';
     } else if (holdingBack) {
       f.vx = -f.facing * f.config.moveSpeed * 0.82 * speedBoost;
-      if (f.isGrounded) f.state = 'walk';
+      f.state = 'walk';
     } else {
       f.vx = 0;
-      if (f.isGrounded) f.state = 'idle';
+      f.state = 'idle';
     }
 
     this.applyGravityAndBounds(f, dt);
@@ -591,6 +806,8 @@ export class FightEngine {
 
   private activateSpecial(f: FighterRuntime, opp: FighterRuntime) {
     f.special = 0;
+    f.specialDamageDealt = 0;
+    this.specialCommentQueuedThisCast = false;
     f.stats.specialsUsed += 1;
     f.facing = opp.x >= f.x ? 1 : -1;
     f.state = 'special';
@@ -634,7 +851,10 @@ export class FightEngine {
       f.stateDuration = 0.95;
       f.stateTimer = 0.95;
       // Summon Lula Assist running in from behind Paulo!
-      const startX = f.facing === 1 ? Math.max(10, f.x - 95) : Math.min(STAGE_W - 10, f.x + 95);
+      const startX =
+        f.facing === 1
+          ? Math.max(STAGE_LEFT - 55, f.x - 95)
+          : Math.min(STAGE_RIGHT + 55, f.x + 95);
       this.assists.push({
         id: this.nextId++,
         ownerSlot: f.slot,
@@ -654,8 +874,8 @@ export class FightEngine {
     } else if (f.id === 'michael') {
       f.superModeTimer = 0;
       f.superPunchCooldown = 0.24;
-      f.stateDuration = 1.45; // Rapid punch flurry charge (no invincible aura)
-      f.stateTimer = 1.45;
+      f.stateDuration = 1.42; // Rapid 5-punch flurry charge (capped at 50-55 total dmg)
+      f.stateTimer = 1.42;
       this.spawnBurst(f.x, f.y - 36, '#facc15', 14);
       this.spawnPopup('FÚRIA!', f.x, f.y - 88, '#fef08a', '#78350f', 1.05);
     }
@@ -693,7 +913,7 @@ export class FightEngine {
       ) {
         const idx = f.specialFiredCount;
         f.specialFiredCount++;
-        const targetX = Math.max(48, Math.min(STAGE_W - 48, opp.x + spreadOffsets[idx]));
+        const targetX = Math.max(STAGE_LEFT + 8, Math.min(STAGE_RIGHT - 8, opp.x + spreadOffsets[idx]));
         const spawnX = targetX - f.facing * 125;
         this.projectiles.push({
           id: this.nextId++,
@@ -705,7 +925,7 @@ export class FightEngine {
           vy: 325 + (idx % 2) * 24,
           width: 26,
           height: 26,
-          damage: 8,
+          damage: 9,
           facing: f.facing,
           rotation: idx * 1.1,
           life: 1.6,
@@ -743,7 +963,7 @@ export class FightEngine {
           phase: 'enter',
           timer: 2.6,
           punchTimer: 0,
-          hitsRemaining: 4,
+          hitsRemaining: 5,
           animTime: 0,
           active: true,
         });
@@ -803,6 +1023,12 @@ export class FightEngine {
       f.vy = 0;
       if (!f.isGrounded) {
         f.isGrounded = true;
+        f.jumpCount = 0;
+        if (f.wasLaunched) {
+          f.wasLaunched = false;
+          f.consecutiveHitsTaken = 0;
+          f.invulnerableTimer = Math.max(f.invulnerableTimer, RECOVERY_INVULN);
+        }
         if (f.state === 'jump') f.state = 'idle';
       }
     }
@@ -814,14 +1040,56 @@ export class FightEngine {
     const minDist = 40;
     const dx = this.p2.x - this.p1.x;
     const absDx = Math.abs(dx);
-    const sameHeight = Math.abs(this.p1.y - this.p2.y) < 58;
+    // Only collide horizontally when BOTH fighters are on/near the ground — allows clean jump & double-jump cross-ups!
+    const bothNearGround = GROUND_Y - this.p1.y < 34 && GROUND_Y - this.p2.y < 34;
 
-    if (absDx < minDist && sameHeight) {
+    // 1. Minimum pushbox separation so grounded fighters don't stack on top of each other
+    if (absDx < minDist && bothNearGround) {
       const push = (minDist - absDx) / 2;
       const dir = dx >= 0 ? 1 : -1;
       this.p1.x = Math.max(STAGE_LEFT, Math.min(STAGE_RIGHT, this.p1.x - dir * push));
       this.p2.x = Math.max(STAGE_LEFT, Math.min(STAGE_RIGHT, this.p2.x + dir * push));
     }
+
+    // 2. Maximum separation clamp so both fighters stay comfortably inside the mobile safe zone (never behind touch controls!)
+    const afterDx = this.p2.x - this.p1.x;
+    const afterAbsDx = Math.abs(afterDx);
+    if (afterAbsDx > MAX_FIGHTER_SEPARATION) {
+      const mid = (this.p1.x + this.p2.x) / 2;
+      const halfMax = MAX_FIGHTER_SEPARATION / 2;
+      const sign = afterDx >= 0 ? 1 : -1;
+      this.p1.x = Math.max(STAGE_LEFT, Math.min(STAGE_RIGHT, mid - sign * halfMax));
+      this.p2.x = Math.max(STAGE_LEFT, Math.min(STAGE_RIGHT, mid + sign * halfMax));
+
+      // Cancel outward velocity trying to walk past the safe separation tether
+      if (Math.sign(this.p1.vx) === -sign) this.p1.vx = 0;
+      if (Math.sign(this.p2.vx) === sign) this.p2.vx = 0;
+    }
+  }
+
+  /**
+   * Smooth classic fighting-game 2D camera:
+   * - Follows midpoint between P1 and P2 with linear interpolation (lerp ~0.1)
+   * - Subtle zoom (1.12x) when fighters are close, smoothly returning to 1.0x when separated
+   * - Strictly clamped inside [0, WORLD_W] so no empty black borders ever appear!
+   */
+  private updateCamera(dt: number) {
+    const dist = Math.abs(this.p1.x - this.p2.x);
+    const zoomT = Math.max(0, Math.min(1, (dist - 125) / (255 - 125)));
+    const targetZoom = 1.12 - zoomT * 0.12;
+
+    // Frame-rate independent lerp equivalent to 0.1 per 60fps frame
+    const lerpAlpha = 1 - Math.pow(1 - 0.1, dt * 60);
+    this.cameraZoom += (targetZoom - this.cameraZoom) * lerpAlpha;
+
+    const targetX = (this.p1.x + this.p2.x) / 2;
+    this.cameraX += (targetX - this.cameraX) * lerpAlpha;
+
+    // Clamp cameraX inside world bounds based on visible zoomed viewport width
+    const visibleW = STAGE_W / this.cameraZoom;
+    const minCamX = visibleW / 2;
+    const maxCamX = WORLD_W - visibleW / 2;
+    this.cameraX = Math.max(minCamX, Math.min(maxCamX, this.cameraX));
   }
 
   private getHurtbox(f: FighterRuntime) {
@@ -856,36 +1124,42 @@ export class FightEngine {
     let hitY = attacker.y - 62;
     let hitH = 30;
     let damage = attacker.config.punchDamage;
-    let knockback = 140;
+    let knockback = 175;
     let label = 'POW!';
     let heavy = false;
     let unblockableChip = false;
+    let isSpecialHit = false;
+    let grantsWakeupInvuln = false;
 
     if (attacker.state === 'kick') {
       reach = 56;
       hitY = attacker.y - 46;
       hitH = 30;
       damage = attacker.config.kickDamage;
-      knockback = 190;
+      knockback = 235;
       label = 'CRACK!';
       heavy = true;
     } else if (isSamuelCharge) {
       reach = 58;
       hitY = attacker.y - 96;
       hitH = 64;
-      damage = 36;
-      knockback = 310;
+      damage = 52;
+      knockback = 325;
       label = 'CABEÇADA!';
       heavy = true;
+      isSpecialHit = true;
+      grantsWakeupInvuln = true;
     } else if (isMichaelFury) {
       reach = 54;
       hitY = attacker.y - 72;
       hitH = 44;
-      damage = 8;
-      knockback = 150;
+      damage = 10;
+      knockback = 148;
       label = 'POW!';
       heavy = true;
       unblockableChip = false;
+      isSpecialHit = true;
+      grantsWakeupInvuln = attacker.specialDamageDealt + damage >= 50;
     }
 
     const hitbox = {
@@ -905,7 +1179,18 @@ export class FightEngine {
           : attacker.state === 'kick'
             ? 'kick'
             : undefined;
-      this.applyHit(attacker, defender, damage, knockback, label, heavy, unblockableChip, customSfx);
+      this.applyHit(
+        attacker,
+        defender,
+        damage,
+        knockback,
+        label,
+        heavy,
+        unblockableChip,
+        customSfx,
+        isSpecialHit,
+        grantsWakeupInvuln
+      );
     }
   }
 
@@ -928,7 +1213,7 @@ export class FightEngine {
       pr.rotation += dt * 16;
       pr.life -= dt;
 
-      if (pr.life <= 0 || pr.x < -160 || pr.x > STAGE_W + 160) {
+      if (pr.life <= 0 || pr.x < -160 || pr.x > WORLD_W + 160) {
         pr.active = false;
         continue;
       }
@@ -985,7 +1270,18 @@ export class FightEngine {
         pr.active = false;
         spawnFireExplosion(pr.x, pr.y);
         this.triggerShake(0.14, 3.8);
-        this.applyHit(attacker, defender, pr.damage, 85, 'POW!', false, false, 'lucas_meteor');
+        this.applyHit(
+          attacker,
+          defender,
+          pr.damage,
+          92,
+          'POW!',
+          false,
+          false,
+          'lucas_meteor',
+          true,
+          false
+        );
         continue;
       }
 
@@ -999,7 +1295,18 @@ export class FightEngine {
 
         const splashHit = Math.abs(defender.x - gx) < 34 && GROUND_Y - defender.y < 36;
         if (splashHit) {
-          this.applyHit(attacker, defender, pr.damage, 80, 'POW!', false, false, 'lucas_meteor');
+          this.applyHit(
+            attacker,
+            defender,
+            pr.damage,
+            85,
+            'POW!',
+            false,
+            false,
+            'lucas_meteor',
+            true,
+            false
+          );
         } else {
           retroAudio.playLucasMeteorExplosion(false);
           this.spawnPopup('POW!', gx, gy - 22, '#fef08a', '#9a3412', 0.82);
@@ -1046,7 +1353,7 @@ export class FightEngine {
             a.phase = 'flurry';
             a.punchTimer = 0.03;
             retroAudio.playFishSplash();
-          } else if (a.x < -55 || a.x > STAGE_W + 55) {
+          } else if (a.x < -55 || a.x > WORLD_W + 55) {
             a.active = false;
           }
         } else if (a.phase === 'flurry') {
@@ -1064,12 +1371,14 @@ export class FightEngine {
             this.applyHit(
               owner,
               target,
-              isFinisher ? 12 : 8,
-              isFinisher ? 275 : 68,
+              isFinisher ? 14 : 9,
+              isFinisher ? 285 : 74,
               'POW!',
               isFinisher,
               false,
-              isFinisher ? 'vinicius_slap_finisher' : 'vinicius_slap'
+              isFinisher ? 'vinicius_slap_finisher' : 'vinicius_slap',
+              true,
+              isFinisher
             );
             if (a.hitsRemaining <= 0) {
               a.phase = 'exit';
@@ -1112,12 +1421,14 @@ export class FightEngine {
           this.applyHit(
             owner,
             target,
-            isFinisher ? 11 : 7,
-            isFinisher ? 260 : 75,
+            isFinisher ? 14 : 9,
+            isFinisher ? 275 : 78,
             'POW!',
             isFinisher,
+            false,
+            isFinisher ? 'paulo_punch_finisher' : 'paulo_punch',
             true,
-            isFinisher ? 'paulo_punch_finisher' : 'paulo_punch'
+            isFinisher
           );
           if (a.hitsRemaining <= 0) {
             a.phase = 'exit';
@@ -1126,7 +1437,7 @@ export class FightEngine {
         }
       } else if (a.phase === 'exit') {
         a.x += a.vx * dt;
-        if (a.x < -50 || a.x > STAGE_W + 50) {
+        if (a.x < -50 || a.x > WORLD_W + 50) {
           a.active = false;
         }
       }
@@ -1154,8 +1465,21 @@ export class FightEngine {
       | 'samuel_gong'
       | 'paulo_punch'
       | 'paulo_punch_finisher'
-      | 'michael_punch'
+      | 'michael_punch',
+    isSpecialHit = false,
+    grantsWakeupInvuln = false
   ) {
+    // Respect 300ms recovery invulnerability window (anti-stunlock / post-knockdown grace period)
+    if (defender.invulnerableTimer > 0) return;
+
+    // Cap total damage of any single Special (including multi-hit specials) to MAX_SPECIAL_DAMAGE (~55 = 22% HP)
+    let scaledRawDamage = rawDamage;
+    if (isSpecialHit) {
+      const remainingBudget = Math.max(0, MAX_SPECIAL_DAMAGE - attacker.specialDamageDealt);
+      if (remainingBudget <= 0) return;
+      scaledRawDamage = Math.min(rawDamage, remainingBudget);
+    }
+
     // Samuel's giant headbutt has super armor during active charge
     const hasArmor =
       defender.state === 'special' && defender.id === 'samuel' && defender.specialPhase === 1;
@@ -1163,13 +1487,18 @@ export class FightEngine {
     const hitX = (attacker.x + defender.x) / 2;
     const hitY = defender.y - 44;
 
-    // Blocking check
+    // Blocking check: reduces incoming damage by 85% (15% chip damage), +5% Special to both fighters!
     if (defender.isBlocking && !unblockableChip) {
-      const chip = Math.max(1, Math.round(rawDamage * 0.2 * defender.config.defenseFactor));
+      const chip = Math.max(1, Math.round(scaledRawDamage * 0.15 * defender.config.defenseFactor));
+      if (isSpecialHit) {
+        attacker.specialDamageDealt += chip;
+      }
       defender.hp = Math.max(1, defender.hp - chip);
-      defender.vx = -defender.facing * (knockback * 0.45);
-      defender.special = Math.min(100, defender.special + 10);
-      attacker.special = Math.min(100, attacker.special + 6);
+      defender.vx = -defender.facing * (knockback * 0.52);
+      this.addSpecial(defender, 5);
+      if (!isSpecialHit) {
+        this.addSpecial(attacker, 5);
+      }
       defender.stats.blocks += 1;
       retroAudio.playBlock();
       this.spawnBurst(hitX, hitY, '#38bdf8', 7);
@@ -1177,31 +1506,59 @@ export class FightEngine {
       return;
     }
 
-    const finalDmg = Math.max(1, Math.round(rawDamage * defender.config.defenseFactor));
+    const finalDmg = Math.max(1, Math.round(scaledRawDamage * defender.config.defenseFactor));
+    if (isSpecialHit) {
+      attacker.specialDamageDealt += finalDmg;
+    }
     defender.hp = Math.max(0, defender.hp - finalDmg);
     defender.hitFlash = 0.22;
     attacker.stats.hitsLanded += 1;
+
+    // Track CPU burst so AI backs off/breathes naturally after 2 normal hits instead of spamming
+    if (attacker.slot === 2 && !isSpecialHit) {
+      this.aiHitsInBurst += 1;
+    }
 
     // Combo counter
     attacker.comboCount += 1;
     attacker.comboTimer = 1.4;
 
-    // Charge Special bars (attacker gains on hit, defender gains comeback meter!)
-    if (attacker.state !== 'special' && attacker.superModeTimer <= 0) {
-      attacker.special = Math.min(100, attacker.special + (heavy ? 18 : 13));
+    // Fast arcade Special meter charging: Punch +12%, Kick +18%, Taking damage +12% comeback!
+    if (!isSpecialHit && attacker.state !== 'special' && attacker.superModeTimer <= 0) {
+      this.addSpecial(attacker, heavy ? 18 : 12);
     }
-    defender.special = Math.min(100, defender.special + (heavy ? 18 : 14));
+    this.addSpecial(defender, isSpecialHit ? (heavy ? 12 : 4) : 12);
 
-    // Apply knockback & hitstun unless armored
+    // Apply knockback, hitstun, and 3-hit / knockdown 300ms anti-stunlock invulnerability
     if (!hasArmor) {
       const pushDir = attacker.x <= defender.x ? 1 : -1;
-      defender.vx = pushDir * knockback;
-      if (heavy && knockback >= 220 && defender.isGrounded) {
-        defender.vy = -170;
+      let effectiveKnockback = knockback;
+
+      if (!isSpecialHit) {
+        defender.consecutiveHitsTaken += 1;
+        if (defender.consecutiveHitsTaken >= 3) {
+          defender.consecutiveHitsTaken = 0;
+          defender.invulnerableTimer = Math.max(defender.invulnerableTimer, RECOVERY_INVULN);
+          effectiveKnockback = Math.max(knockback * 1.38, 255);
+          // Narrador Zoeiro: 3-hit combo!
+          const comboLines = ['VAI DEIXAR?!', 'QUE ISSO, MEU FILHO, CALMA!', 'AMASSOU!'];
+          this.triggerNarrator(comboLines[Math.floor(Math.random() * comboLines.length)]);
+        }
+      }
+
+      if (grantsWakeupInvuln) {
+        defender.invulnerableTimer = Math.max(defender.invulnerableTimer, RECOVERY_INVULN);
+        defender.consecutiveHitsTaken = 0;
+      }
+
+      defender.vx = pushDir * effectiveKnockback;
+      if (heavy && effectiveKnockback >= 245 && defender.isGrounded) {
+        defender.vy = -165;
         defender.isGrounded = false;
+        defender.wasLaunched = true;
       }
       defender.state = 'hurt';
-      defender.stateDuration = heavy ? 0.3 : 0.2;
+      defender.stateDuration = heavy ? 0.28 : 0.19;
       defender.stateTimer = defender.stateDuration;
     }
 
@@ -1254,6 +1611,22 @@ export class FightEngine {
       '#7f1d1d',
       heavy ? 1.05 : 0.9
     );
+
+    // Narrador Zoeiro triggers: Full Special hit (queued after hero shout) & Critical Low HP (< 15%)
+    if (isSpecialHit && !this.specialCommentQueuedThisCast && defender.hp > 0) {
+      this.specialCommentQueuedThisCast = true;
+      this.pendingSpecialNarratorTimer = 0.95;
+    }
+
+    if (defender.hp > 0 && defender.hp / defender.maxHp < 0.15) {
+      if (defender.slot === 1 && !this.lowHpNarratedP1) {
+        this.lowHpNarratedP1 = true;
+        this.triggerNarrator('TÁ NO BICO DO CORVO!');
+      } else if (defender.slot === 2 && !this.lowHpNarratedP2) {
+        this.lowHpNarratedP2 = true;
+        this.triggerNarrator('TÁ NO BICO DO CORVO!');
+      }
+    }
   }
 
   private finishRoundByKO() {
@@ -1369,6 +1742,36 @@ export class FightEngine {
     }
   }
 
+  private spawnDoubleJumpEffect(x: number, y: number) {
+    // Expanding 8-bit pixel air ring directly beneath the fighter's feet
+    this.particles.push({
+      x,
+      y,
+      vx: 0,
+      vy: 14,
+      size: 16,
+      color: '#e0f2fe',
+      life: 0.26,
+      maxLife: 0.26,
+      gravity: 0,
+      shape: 'air_ring',
+    });
+    // Small white/sky-blue pixel air clouds puffing outward left & right
+    const puffDirs = [-1, 1, -0.65, 0.65, -0.3, 0.3];
+    for (let i = 0; i < puffDirs.length; i++) {
+      this.spawnParticle(
+        x + puffDirs[i] * 8,
+        y,
+        puffDirs[i] * (68 + Math.random() * 45),
+        18 + Math.random() * 24,
+        i % 2 === 0 ? '#ffffff' : '#bae6fd',
+        i < 2 ? 4 : 3,
+        0.22 + Math.random() * 0.1,
+        40
+      );
+    }
+  }
+
   private spawnPopup(
     text: string,
     x: number,
@@ -1380,7 +1783,7 @@ export class FightEngine {
     this.popups.push({
       id: this.nextId++,
       text,
-      x: Math.max(48, Math.min(STAGE_W - 48, x)),
+      x: Math.max(STAGE_LEFT, Math.min(STAGE_RIGHT, x)),
       y: Math.max(54, y),
       vy: -28,
       color,
@@ -1389,6 +1792,273 @@ export class FightEngine {
       life: 0.72,
       maxLife: 0.72,
     });
+  }
+
+  private updateBonusItems(dt: number) {
+    // 1. Spawn 1 random bonus item per round between 12s and 18s into the round
+    const roundElapsed = ROUND_TIME - this.timer;
+    if (!this.bonusItemSpawnedThisRound && roundElapsed >= this.bonusItemSpawnTime) {
+      this.bonusItemSpawnedThisRound = true;
+      const kind: BonusItemKind = Math.random() < 0.5 ? 'espetinho' : 'energetico';
+      const midX = (this.p1.x + this.p2.x) / 2;
+      const dropX = Math.max(
+        STAGE_LEFT + 34,
+        Math.min(STAGE_RIGHT - 34, midX + (Math.random() - 0.5) * 110)
+      );
+      this.bonusItems.push({
+        id: this.nextId++,
+        kind,
+        x: dropX,
+        y: -18,
+        vy: 55,
+        isGrounded: false,
+        life: 8.0,
+        animTime: 0,
+        active: true,
+      });
+      retroAudio.playBonusDrop();
+    }
+
+    // 2. Fall physics, 8s asphalt timer, and first-touch pickup (1P or CPU)
+    for (const item of this.bonusItems) {
+      if (!item.active) continue;
+      item.animTime += dt;
+
+      if (!item.isGrounded) {
+        item.vy += 420 * dt;
+        item.y += item.vy * dt;
+        if (Math.random() < 0.4) {
+          this.spawnParticle(
+            item.x + (Math.random() - 0.5) * 14,
+            item.y - 14,
+            (Math.random() - 0.5) * 28,
+            -25 - Math.random() * 25,
+            item.kind === 'espetinho' ? '#4ade80' : '#facc15',
+            3,
+            0.25,
+            40
+          );
+        }
+        if (item.y >= GROUND_Y) {
+          item.y = GROUND_Y;
+          item.vy = 0;
+          item.isGrounded = true;
+          this.spawnBurst(
+            item.x,
+            GROUND_Y - 10,
+            item.kind === 'espetinho' ? '#4ade80' : '#facc15',
+            8
+          );
+        }
+      } else {
+        item.life -= dt;
+        if (item.life <= 0) {
+          item.active = false;
+          continue;
+        }
+      }
+
+      const itemBox = {
+        x: item.x - 16,
+        y: item.y - 30,
+        w: 32,
+        h: 30,
+      };
+      const p1Touches =
+        this.p1.hp > 0 &&
+        this.p1.state !== 'ko' &&
+        this.boxesOverlap(itemBox, this.getHurtbox(this.p1));
+      const p2Touches =
+        this.p2.hp > 0 &&
+        this.p2.state !== 'ko' &&
+        this.boxesOverlap(itemBox, this.getHurtbox(this.p2));
+
+      if (p1Touches || p2Touches) {
+        const collector =
+          p1Touches && p2Touches
+            ? Math.abs(this.p1.x - item.x) <= Math.abs(this.p2.x - item.x)
+              ? this.p1
+              : this.p2
+            : p1Touches
+              ? this.p1
+              : this.p2;
+
+        item.active = false;
+        retroAudio.playBonusPickup(item.kind);
+
+        if (item.kind === 'espetinho') {
+          const healAmount = Math.round(collector.maxHp * 0.15);
+          collector.hp = Math.min(collector.maxHp, collector.hp + healAmount);
+          collector.displayHp = Math.max(collector.displayHp, collector.hp);
+          this.spawnBurst(collector.x, collector.y - 42, '#4ade80', 14);
+          this.spawnPopup('+HP!', collector.x, collector.y - 84, '#4ade80', '#052e16', 1.15);
+        } else {
+          this.addSpecial(collector, 50);
+          this.spawnBurst(collector.x, collector.y - 42, '#facc15', 14);
+          this.spawnPopup('+ESPECIAL!', collector.x, collector.y - 84, '#fde047', '#713f12', 1.12);
+        }
+      }
+    }
+
+    this.bonusItems = this.bonusItems.filter((it) => it.active);
+  }
+
+  /**
+   * Narrador Zoeiro (minimum 8s cooldown, 1.5s balloon, never interrupts Special shouts!)
+   */
+  private triggerNarrator(text: string): boolean {
+    if (this.narratorCooldown > 0 || this.superFlashTimer > 0 || this.superShoutTimer > 0) {
+      return false;
+    }
+    this.narratorText = text;
+    this.narratorTimer = 1.5;
+    this.narratorCooldown = 8.0;
+    retroAudio.speakNarrator(text);
+    return true;
+  }
+
+  /**
+   * Random Event: Cachorro Caramelo sprints across Rua Lambari 1x per round (between 10s and 25s).
+   * Grounded fighters who don't jump over him trip face-first (1.0s stun, 5 symbolic damage, "TROPEÇOU!").
+   */
+  private updateCarameloDog(dt: number) {
+    const roundElapsed = ROUND_TIME - this.timer;
+    if (!this.dogSpawnedThisRound && !this.carameloDog && roundElapsed >= this.dogSpawnTime) {
+      this.dogSpawnedThisRound = true;
+      const fromLeft = Math.random() < 0.5;
+      const facing: 1 | -1 = fromLeft ? 1 : -1;
+      const spawnX = fromLeft ? -36 : WORLD_W + 36;
+      this.carameloDog = {
+        active: true,
+        x: spawnX,
+        y: GROUND_Y,
+        vx: facing * 238,
+        facing,
+        animTime: 0,
+        barkTimer: 0.25,
+        hitP1: false,
+        hitP2: false,
+      };
+      retroAudio.playDogBark();
+      this.spawnPopup(
+        'AU! AU!',
+        fromLeft ? STAGE_LEFT + 12 : STAGE_RIGHT - 12,
+        GROUND_Y - 38,
+        '#fde68a',
+        '#78350f',
+        0.82
+      );
+    }
+
+    const dog = this.carameloDog;
+    if (!dog || !dog.active) return;
+
+    dog.animTime += dt;
+    dog.x += dog.vx * dt;
+    dog.barkTimer -= dt;
+
+    // Kick up tiny street dust pixels behind running paws
+    if (Math.random() < 0.45) {
+      this.spawnParticle(
+        dog.x - dog.facing * 12,
+        GROUND_Y - 2,
+        -dog.facing * (35 + Math.random() * 40),
+        -22 - Math.random() * 26,
+        '#cbd5e1',
+        2,
+        0.24,
+        180
+      );
+    }
+
+    // Periodic playful "AU! AU!" barks while crossing the street
+    if (dog.barkTimer <= 0 && dog.x > 30 && dog.x < WORLD_W - 30) {
+      dog.barkTimer = 0.54;
+      retroAudio.playDogBark();
+      this.spawnPopup('AU! AU!', dog.x + dog.facing * 14, dog.y - 34, '#fde68a', '#78350f', 0.78);
+    }
+
+    // Trip collision: ONLY hits grounded fighters who did not jump over the Caramelo!
+    for (const f of [this.p1, this.p2]) {
+      const alreadyHit = f.slot === 1 ? dog.hitP1 : dog.hitP2;
+      if (alreadyHit || f.hp <= 0 || f.state === 'ko' || f.state === 'special') continue;
+
+      const isOnGround = f.isGrounded && GROUND_Y - f.y < 14;
+      if (isOnGround && Math.abs(f.x - dog.x) < 28) {
+        if (f.slot === 1) dog.hitP1 = true;
+        else dog.hitP2 = true;
+
+        f.hp = Math.max(0, f.hp - 5);
+        f.hitFlash = 0.25;
+        f.isBlocking = false;
+        f.state = 'hurt';
+        f.stateDuration = 1.0;
+        f.stateTimer = 1.0;
+        f.vx = dog.facing * 128;
+        f.vy = -108;
+        f.isGrounded = false;
+        f.wasLaunched = true;
+        retroAudio.playTripBonk();
+        this.triggerShake(0.16, 3.2);
+        this.spawnBurst(f.x, GROUND_Y - 12, '#fb923c', 9);
+        this.spawnPopup('TROPEÇOU!', f.x, f.y - 78, '#fb923c', '#431407', 1.08);
+      }
+    }
+
+    if (dog.x < -75 || dog.x > WORLD_W + 75) {
+      dog.active = false;
+      this.carameloDog = null;
+    }
+  }
+
+  /**
+   * Background Easter Egg: "Carro do Ovo" cruises slowly along the Rua Lambari curb 1x per match
+   * (visual + quiet background audio only — zero collision!).
+   */
+  private updateEggCar(dt: number, canTriggerSpawn: boolean) {
+    if (canTriggerSpawn && !this.eggCarSpawnedThisMatch && !this.eggCar) {
+      this.eggCarMatchTimer -= dt;
+      if (this.eggCarMatchTimer <= 0) {
+        this.eggCarSpawnedThisMatch = true;
+        const fromLeft = Math.random() < 0.5;
+        const facing: 1 | -1 = fromLeft ? 1 : -1;
+        this.eggCar = {
+          active: true,
+          x: fromLeft ? -85 : WORLD_W + 85,
+          y: GROUND_Y - 19,
+          vx: facing * 46,
+          facing,
+          animTime: 0,
+          noteTimer: 0,
+        };
+        retroAudio.speakEggCar();
+      }
+    }
+
+    const car = this.eggCar;
+    if (!car || !car.active) return;
+
+    car.animTime += dt;
+    car.x += car.vx * dt;
+
+    if (car.x < -130 || car.x > WORLD_W + 130) {
+      car.active = false;
+      this.eggCar = null;
+    }
+  }
+
+  /**
+   * Adds Special meter energy and triggers an immediate 8-bit "SPECIAL READY!" alert chime
+   * + golden sparkle burst the exact moment Player 1's bar hits 100%!
+   */
+  private addSpecial(f: FighterRuntime, amount: number) {
+    if (amount <= 0 || f.special >= 100) return;
+    const prev = f.special;
+    f.special = Math.min(100, f.special + amount);
+    if (prev < 100 && f.special >= 100 && f.slot === 1) {
+      retroAudio.playSpecialReady();
+      this.spawnBurst(f.x, f.y - 54, '#facc15', 10);
+    }
   }
 
   private updateParticles(dt: number) {
@@ -1412,17 +2082,32 @@ export class FightEngine {
 
   public render(ctx: CanvasRenderingContext2D) {
     ctx.imageSmoothingEnabled = false;
+
+    // --- WORLD-SPACE CAMERA TRANSFORM (stage, fighters, assists, projectiles, effects) ---
     ctx.save();
 
-    // Camera Shake
+    // Screen-space Camera Shake
     if (this.shakeTime > 0) {
       const sx = Math.round((Math.random() - 0.5) * 2 * this.shakeIntensity);
       const sy = Math.round((Math.random() - 0.5) * 2 * this.shakeIntensity);
       ctx.translate(sx, sy);
     }
 
-    // 1. Stage 1: Rua Lambari
+    // Apply smooth dynamic horizontal scroll & proximity zoom anchored cleanly to the asphalt floor
+    const zoom = this.cameraZoom;
+    const viewH = STAGE_H / zoom;
+    const camY = STAGE_H - viewH / 2;
+    ctx.translate(STAGE_W / 2, STAGE_H / 2);
+    ctx.scale(zoom, zoom);
+    ctx.translate(-this.cameraX, -camY);
+
+    // 1. Stage 1: Rua Lambari (1.5x scrolling world)
     drawRuaLambariStage(ctx);
+
+    // 1.5 Background Detail: Carro do Ovo cruising slowly behind the fighters (no collision!)
+    if (this.eggCar?.active) {
+      drawEggCar(ctx, this.eggCar);
+    }
 
     // 2 & 3. SUPER FLASH 400ms Dramatic Spotlight OR Standard Fighter Render
     if (this.superFlashTimer > 0 && this.superFlashSlot !== null) {
@@ -1433,9 +2118,9 @@ export class FightEngine {
       // Draw opponent behind darkened backdrop
       drawFighterSprite(ctx, other);
 
-      // Dramatic darkened arcade backdrop
+      // Dramatic darkened arcade backdrop spanning entire scrolling world
       ctx.fillStyle = 'rgba(2, 6, 22, 0.72)';
-      ctx.fillRect(0, 0, STAGE_W, STAGE_H);
+      ctx.fillRect(-40, -60, WORLD_W + 80, STAGE_H + 120);
 
       // Classic Super Combo radiating starburst rays & expanding shockwave ring centered on the hero!
       const cx = Math.round(hero.x);
@@ -1448,8 +2133,8 @@ export class FightEngine {
         ctx.fillStyle = i % 2 === 0 ? 'rgba(250, 204, 21, 0.32)' : 'rgba(255, 255, 255, 0.24)';
         ctx.beginPath();
         ctx.moveTo(0, 0);
-        ctx.lineTo(Math.cos(ang - 0.08) * 520, Math.sin(ang - 0.08) * 520);
-        ctx.lineTo(Math.cos(ang + 0.08) * 520, Math.sin(ang + 0.08) * 520);
+        ctx.lineTo(Math.cos(ang - 0.08) * 620, Math.sin(ang - 0.08) * 620);
+        ctx.lineTo(Math.cos(ang + 0.08) * 620, Math.sin(ang + 0.08) * 620);
         ctx.closePath();
         ctx.fill();
       }
@@ -1476,7 +2161,7 @@ export class FightEngine {
     } else {
       if (this.specialBannerTimer > 1.35) {
         ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
-        ctx.fillRect(0, 0, STAGE_W, STAGE_H);
+        ctx.fillRect(-40, -60, WORLD_W + 80, STAGE_H + 120);
       }
 
       if (this.p1.state === 'punch' || this.p1.state === 'kick' || this.p1.state === 'special') {
@@ -1502,16 +2187,26 @@ export class FightEngine {
       drawProjectile(ctx, pr);
     }
 
+    // 5.5 Bonus Items on Rua Lambari (Espetinho +HP & Energético +ESPECIAL)
+    for (const item of this.bonusItems) {
+      drawBonusItem(ctx, item);
+    }
+
+    // 5.7 Random Event: Cachorro Caramelo sprinting across the asphalt!
+    if (this.carameloDog?.active) {
+      drawCarameloDog(ctx, this.carameloDog);
+    }
+
     // 6. Sparks & Comic Popups
     drawEffects(ctx, this.particles, this.popups);
 
-    // 7. White K.O./Special Flash
+    ctx.restore();
+
+    // --- SCREEN-SPACE FULL-VIEWPORT OVERLAY (White K.O./Special Flash) ---
     if (this.flashAlpha > 0) {
       ctx.fillStyle = `rgba(255, 255, 255, ${this.flashAlpha.toFixed(2)})`;
       ctx.fillRect(0, 0, STAGE_W, STAGE_H);
     }
-
-    ctx.restore();
   }
 
   public getHudSnapshot(): HudSnapshot {
@@ -1524,6 +2219,7 @@ export class FightEngine {
       specialBannerSlot: this.specialBannerSlot,
       superShout: this.superShout,
       superShoutSlot: this.superShoutSlot,
+      narratorText: this.narratorText,
       p1: {
         id: this.p1.id,
         name: this.p1.config.name,
