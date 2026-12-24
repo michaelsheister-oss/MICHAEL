@@ -6,6 +6,7 @@ import {
   Play,
   RotateCcw,
   Skull,
+  Star,
   Users,
   Volume2,
   VolumeX,
@@ -159,6 +160,60 @@ function getSpecialHudLabel(id: FighterId, ready: boolean, superMode: boolean): 
   if (id === 'loira') return ready ? 'ONDA DE ALMAS!' : 'ONDA DE ALMAS';
   return ready ? 'SUPER MODE READY!' : 'SUPER MODE';
 }
+
+type MascotHudData = NonNullable<HudSnapshot['p1']['mascot']>;
+
+const MascotHudIndicator: React.FC<{
+  mascot: MascotHudData;
+  mirrored?: boolean;
+}> = ({ mascot, mirrored = false }) => {
+  const spent = mascot.attacksRemaining <= 0;
+  return (
+    <div
+      className={`inline-flex items-center gap-1 sm:gap-1.5 ${
+        mirrored ? 'flex-row-reverse' : 'flex-row'
+      } ${mascot.attacking ? 'animate-pulse' : ''}`}
+      title={`${mascot.name}: ${mascot.attacksRemaining}/${mascot.maxAttacks} ataques restantes no round`}
+    >
+      <span
+        className={`font-pixel text-[6.5px] sm:text-[8.5px] pixel-text-shadow whitespace-nowrap ${
+          mascot.attacking
+            ? 'text-yellow-300'
+            : spent
+              ? 'text-slate-400'
+              : 'text-emerald-300'
+        }`}
+      >
+        {mascot.name}
+      </span>
+      <span className="inline-flex items-center gap-0.5">
+        {Array.from({ length: mascot.maxAttacks }, (_, idx) => {
+          const active = idx < mascot.attacksRemaining;
+          return (
+            <Star
+              key={idx}
+              aria-hidden="true"
+              className={`w-2.5 h-2.5 sm:w-3.5 sm:h-3.5 shrink-0 drop-shadow-[0_1.5px_0_#000] ${
+                active
+                  ? mascot.attacking
+                    ? 'text-yellow-200 fill-yellow-300'
+                    : 'text-amber-300 fill-amber-400'
+                  : 'text-slate-600 fill-slate-900/80'
+              }`}
+            />
+          );
+        })}
+      </span>
+      <span
+        className={`font-pixel text-[6px] sm:text-[8px] pixel-text-shadow tabular-nums whitespace-nowrap ${
+          spent ? 'text-slate-500' : 'text-amber-200'
+        }`}
+      >
+        {mascot.attacksRemaining}/{mascot.maxAttacks}
+      </span>
+    </div>
+  );
+};
 
 export const FightScreen: React.FC<FightScreenProps> = ({
   p1Id,
@@ -452,11 +507,12 @@ export const FightScreen: React.FC<FightScreenProps> = ({
                   />
                 </div>
 
-                {/* WINS Counter directly below Special row (matching mockup!) */}
-                <div className="mt-0.5 sm:mt-1 flex items-center gap-3">
+                {/* WINS Counter + Mascot 3-Attack Indicator directly below Special row */}
+                <div className="mt-0.5 sm:mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
                   <span className="font-pixel text-[8px] sm:text-[11px] text-white pixel-text-shadow whitespace-nowrap">
                     WINS: {formatWins(hud.p1.wins)}
                   </span>
+                  {hud.p1.mascot && <MascotHudIndicator mascot={hud.p1.mascot} />}
                   {hud.p1.combo >= 2 && (
                     <span className="font-pixel text-[8px] sm:text-[11px] text-yellow-300 pixel-text-shadow">
                       {hud.p1.combo} HITS!
@@ -557,10 +613,11 @@ export const FightScreen: React.FC<FightScreenProps> = ({
                   </span>
                 </div>
 
-                <div className="mt-0.5 sm:mt-1 flex flex-row-reverse items-center gap-3">
+                <div className="mt-0.5 sm:mt-1 flex flex-row-reverse flex-wrap items-center gap-x-2.5 gap-y-0.5">
                   <span className="font-pixel text-[8px] sm:text-[11px] text-white pixel-text-shadow whitespace-nowrap">
                     WINS: {formatWins(hud.p2.wins)}
                   </span>
+                  {hud.p2.mascot && <MascotHudIndicator mascot={hud.p2.mascot} mirrored />}
                   {hud.p2.combo >= 2 && (
                     <span className="font-pixel text-[8px] sm:text-[11px] text-sky-300 pixel-text-shadow">
                       {hud.p2.combo} HITS!

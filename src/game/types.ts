@@ -95,11 +95,45 @@ export interface FighterRuntime {
   };
 }
 
+export type MascotKind = Exclude<FighterId, 'loira'>;
+
+export type MascotPhase =
+  | 'follow'
+  | 'dash_out'
+  | 'attack_pose'
+  | 'celebrate_pose'
+  | 'return'
+  | 'victory';
+
+export interface MascotRuntime {
+  ownerSlot: 1 | 2;
+  kind: MascotKind;
+  name: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  facing: 1 | -1;
+  phase: MascotPhase;
+  stateAnim: 'idle' | 'walk' | 'attack' | 'retreat';
+  phaseTimer: number;
+  animTime: number;
+  attacksRemaining: number;
+  maxAttacks: number;
+  cooldownTimer: number;
+  hasDealtDamage: boolean;
+  hasFiredProjectile: boolean;
+  spinAngle: number;
+}
+
 export type ProjectileKind =
   | 'peteca_meteor'
   | 'peteca_explosion'
   | 'spectral_skull'
-  | 'soul_wave';
+  | 'soul_wave'
+  | 'mascot_bullet'
+  | 'mascot_snowball'
+  | 'mascot_soccer_ball';
 
 export interface Projectile {
   id: number;
@@ -223,6 +257,13 @@ export interface HudSnapshot {
     redStarShirt: boolean;
     wins: number;
     combo: number;
+    mascot?: {
+      kind: MascotKind;
+      name: string;
+      attacksRemaining: number;
+      maxAttacks: number;
+      attacking: boolean;
+    };
   };
   p2: {
     id: FighterId;
@@ -238,6 +279,13 @@ export interface HudSnapshot {
     isBoss: boolean;
     wins: number;
     combo: number;
+    mascot?: {
+      kind: MascotKind;
+      name: string;
+      attacksRemaining: number;
+      maxAttacks: number;
+      attacking: boolean;
+    };
   };
   winnerSlot: 1 | 2 | null;
   matchStats?: {

@@ -963,6 +963,77 @@ class RetroAudioEngine {
   }
 
   // ==========================================================================
+  // COMPANION MASCOT 8-BIT SOUND EFFECTS (5 EXCLUSIVE MASCOTS)
+  // ==========================================================================
+
+  /** LUCAS — Galo de um Olho Só: snappy 8-bit rooster crow ("cocoricó!") + sharp beak peck! */
+  public playMascotRoosterCrow() {
+    if (this.muted) return;
+    this.playTone(720, 0.06, 'square', 0.11, 1080, 0);
+    this.playTone(920, 0.06, 'square', 0.11, 1340, 0.065);
+    this.playTone(1380, 0.13, 'sawtooth', 0.1, 860, 0.13);
+  }
+
+  public playMascotRoosterPeck() {
+    if (this.muted) return;
+    this.playTone(980, 0.055, 'square', 0.17, 260, 0);
+    this.playNoise(0.08, 0.2, 2400, 0, 'bandpass', 900);
+  }
+
+  /** PAULINHO — Mini Policial Civil: sharp 8-bit pistol "BANG!" shot! */
+  public playMascotPoliceShot() {
+    if (this.muted) return;
+    this.playNoise(0.09, 0.26, 3600, 0, 'highpass');
+    this.playNoise(0.11, 0.2, 1100, 0.01, 'bandpass', 320);
+    this.playTone(620, 0.075, 'square', 0.18, 95, 0);
+  }
+
+  /** VINÍCIUS — Pinguim: light snowball throw + frosty ice-shatter chime on impact! */
+  public playMascotSnowballThrow() {
+    if (this.muted) return;
+    this.playNoise(0.09, 0.11, 2600, 0, 'bandpass', 1400);
+    this.playTone(460, 0.09, 'triangle', 0.11, 780, 0);
+  }
+
+  public playMascotIceShatter() {
+    if (this.muted) return;
+    this.playNoise(0.14, 0.2, 4600, 0, 'highpass');
+    this.playTone(1567.98, 0.06, 'square', 0.12, 1046.5, 0);
+    this.playTone(2093.0, 0.07, 'triangle', 0.11, 1318.5, 0.035);
+    this.playTone(1318.5, 0.09, 'square', 0.1, 783.99, 0.07);
+  }
+
+  /** SAMUEL — Mini Cristiano Ronaldo: punchy soccer ball kick + quick "SIUUU!" celebration chime! */
+  public playMascotSoccerKick() {
+    if (this.muted) return;
+    this.playTone(185, 0.11, 'triangle', 0.24, 52, 0);
+    this.playNoise(0.07, 0.18, 920, 0, 'lowpass', 260);
+    this.playTone(340, 0.06, 'square', 0.13, 140, 0.01);
+  }
+
+  public playMascotSiuuu() {
+    if (this.muted) return;
+    this.playTone(587.33, 0.06, 'square', 0.1, 783.99, 0);
+    this.playTone(880.0, 0.14, 'square', 0.12, 1174.66, 0.06);
+  }
+
+  /** MICHAEL — Halter Vivo: spinning boomerang whoosh + heavy iron barbell metallic CLANG! */
+  public playMascotDumbbellSpin() {
+    if (this.muted) return;
+    this.playTone(240, 0.11, 'triangle', 0.12, 480, 0);
+    this.playTone(480, 0.11, 'triangle', 0.12, 240, 0.11);
+    this.playNoise(0.18, 0.1, 1600, 0, 'bandpass', 720);
+  }
+
+  public playMascotMetalClang() {
+    if (this.muted) return;
+    this.playTone(860, 0.18, 'square', 0.16, 790, 0);
+    this.playTone(1290, 0.16, 'triangle', 0.14, 1180, 0);
+    this.playTone(220, 0.15, 'sawtooth', 0.18, 68, 0);
+    this.playNoise(0.11, 0.22, 2800, 0, 'highpass');
+  }
+
+  // ==========================================================================
   // 90s ARCADE LOOKAHEAD SEQUENCER (STAGE 1: RUA LAMBARI + SELECT SCREEN)
   // ==========================================================================
 

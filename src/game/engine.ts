@@ -4,6 +4,7 @@ import {
   drawBonusItem,
   drawCarameloDog,
   drawEggCar,
+  drawMascot,
   drawRuaLambariStage,
   drawEffects,
   drawFighterSprite,
@@ -26,6 +27,8 @@ import {
   FighterRuntime,
   HudSnapshot,
   InputState,
+  MascotKind,
+  MascotRuntime,
   MatchPhase,
   Particle,
   Projectile,
@@ -39,6 +42,16 @@ const STAGE_LEFT = 82;
 const STAGE_RIGHT = WORLD_W - 82;
 const MAX_HP = 200;
 const MAX_SPECIAL_DAMAGE = 55;
+const MASCOT_DAMAGE = 15;
+const MASCOT_MAX_ATTACKS = 3;
+
+const MASCOT_NAMES: Record<MascotKind, string> = {
+  lucas: 'GALO CAOLHO',
+  paulo: 'MINI POLICIAL',
+  vinicius: 'PINGUIM',
+  samuel: 'MINI CR7',
+  michael: 'HALTER VIVO',
+};
 const PUNCH_COOLDOWN = 0.35;
 const KICK_COOLDOWN = 0.5;
 const RECOVERY_INVULN = 0.3;
@@ -117,6 +130,7 @@ export class FightEngine {
   public p2: FighterRuntime;
   public projectiles: Projectile[] = [];
   public assists: AssistEntity[] = [];
+  public mascots: MascotRuntime[] = [];
   public bonusItems: BonusItem[] = [];
   public carameloDog: CarameloDog | null = null;
   public eggCar: EggCar | null = null;
@@ -217,6 +231,9 @@ export class FightEngine {
 
     this.projectiles = [];
     this.assists = [];
+    this.mascots = [this.createMascot(this.p1), this.createMascot(this.p2)].filter(
+      (m): m is MascotRuntime => m !== null
+    );
     this.bonusItems = [];
     this.bonusItemSpawnedThisRound = false;
     this.bonusItemSpawnTime = 12 + Math.random() * 6; // Drops once per round between 12s and 18s!
@@ -336,6 +353,7 @@ export class FightEngine {
     if (this.phase === 'intro') {
       this.p1.animTime += clampedDt;
       this.p2.animTime += clampedDt;
+      this.updateMascots(clampedDt, false);
       if (this.isHauntedNight && this.round === 1 && this.phaseTimer > 0.7 && Math.random() < 0.7) {
         this.spawnParticle(
           this.p2.x + (Math.random() - 0.5) * 72,
@@ -364,6 +382,7 @@ export class FightEngine {
     if (this.phase === 'round_over') {
       this.p1.animTime += clampedDt;
       this.p2.animTime += clampedDt;
+      this.updateMascots(clampedDt, false);
       this.applyGravityAndBounds(this.p1, clampedDt);
       if (!(this.p2.id === 'loira' && this.p2.state === 'ko')) {
         this.applyGravityAndBounds(this.p2, clampedDt);
@@ -404,6 +423,7 @@ export class FightEngine {
     if (this.phase === 'match_over') {
       this.p1.animTime += clampedDt;
       this.p2.animTime += clampedDt;
+      this.updateMascots(clampedDt, false);
       return;
     }
 
@@ -462,7 +482,8 @@ export class FightEngine {
       this.p2.facing = this.p1.x >= this.p2.x ? 1 : -1;
     }
 
-    // Update projectiles, assists, bonus items, Caramelo dog & background Egg Car (daytime only)
+    // Update companion mascots, projectiles, assists, bonus items, Caramelo dog & background Egg Car
+    this.updateMascots(clampedDt, true);
     this.updateProjectiles(clampedDt);
     this.updateAssists(clampedDt);
     this.updateBonusItems(clampedDt);
@@ -1423,6 +1444,74 @@ export class FightEngine {
         continue;
       }
 
+      // Handle Companion Mascot projectiles (Paulinho bullet, Vinícius snowball, Samuel soccer ball)
+      if (
+        pr.kind === 'mascot_bullet' ||
+        pr.kind === 'mascot_snowball' ||
+        pr.kind === 'mascot_soccer_ball'
+      ) {
+        pr.x += pr.vx * dt;
+        pr.y += pr.vy * dt;
+        if (pr.kind === 'mascot_snowball') {
+          pr.vy += 170 * dt;
+        }
+        pr.rotation += pr.facing * dt * 18;
+        pr.life -= dt;
+
+        if (pr.life <= 0 || pr.x < -120 || pr.x > WORLD_W + 120) {
+          pr.active = false;
+          continue;
+        }
+
+        if (pr.kind === 'mascot_snowball' && Math.random() < 0.65) {
+          this.spawnParticle(
+            pr.x - pr.facing * 5,
+            pr.y + (Math.random() - 0.5) * 6,
+            -pr.vx * 0.1,
+            -12 - Math.random() * 18,
+            Math.random() < 0.5 ? '#bae6fd' : '#ffffff',
+            2,
+            0.22,
+            40
+          );
+        }
+
+        const attacker = pr.ownerSlot === 1 ? this.p1 : this.p2;
+        const defender = pr.ownerSlot === 1 ? this.p2 : this.p1;
+        const box = {
+          x: pr.x - pr.width / 2,
+          y: pr.y - pr.height / 2,
+          w: pr.width,
+          h: pr.height,
+        };
+        const hurt = this.getHurtbox(defender);
+
+        if (!pr.hitAlready && this.boxesOverlap(box, hurt)) {
+          pr.hitAlready = true;
+          pr.active = false;
+          if (pr.kind === 'mascot_snowball') {
+            this.spawnBurst(pr.x, pr.y, '#7dd3fc', 14);
+            this.spawnBurst(pr.x, pr.y, '#ffffff', 8);
+            retroAudio.playMascotIceShatter();
+            this.applyHit(attacker, defender, pr.damage, 128, 'GELO!', false, false, undefined, false, false);
+          } else if (pr.kind === 'mascot_soccer_ball') {
+            this.spawnBurst(pr.x, pr.y, '#f8fafc', 11);
+            this.applyHit(attacker, defender, pr.damage, 134, 'GOLAÇO!', false, false, 'kick', false, false);
+          } else {
+            this.spawnBurst(pr.x, pr.y, '#fde047', 10);
+            this.applyHit(attacker, defender, pr.damage, 124, 'BANG!', false, false, undefined, false, false);
+          }
+          continue;
+        }
+
+        if (pr.kind === 'mascot_snowball' && pr.y >= GROUND_Y - 4) {
+          pr.active = false;
+          this.spawnBurst(pr.x, GROUND_Y - 6, '#bae6fd', 10);
+          retroAudio.playMascotIceShatter();
+        }
+        continue;
+      }
+
       // Handle Loira do Bonfim's Spectral Skulls & Onda de Almas horizontal spirit projectiles
       if (pr.kind === 'spectral_skull' || pr.kind === 'soul_wave') {
         pr.x += pr.vx * dt;
@@ -2308,6 +2397,379 @@ export class FightEngine {
     }
   }
 
+  // ===========================================================================
+  // ALWAYS-ON-SCREEN COMPANION MASCOTS (100% AUTOMATIC · MAX 3 ATTACKS / ROUND)
+  // ===========================================================================
+
+  private createMascot(owner: FighterRuntime): MascotRuntime | null {
+    if (owner.id === 'loira') return null;
+    const kind = owner.id as MascotKind;
+    const startX = Math.max(
+      STAGE_LEFT - 18,
+      Math.min(STAGE_RIGHT + 18, owner.x - owner.facing * 36)
+    );
+    return {
+      ownerSlot: owner.slot,
+      kind,
+      name: MASCOT_NAMES[kind],
+      x: startX,
+      y: GROUND_Y,
+      vx: 0,
+      vy: 0,
+      facing: owner.facing,
+      phase: 'follow',
+      stateAnim: 'idle',
+      phaseTimer: 0,
+      animTime: owner.slot === 1 ? 0 : 0.4,
+      attacksRemaining: MASCOT_MAX_ATTACKS,
+      maxAttacks: MASCOT_MAX_ATTACKS,
+      // Stagger first auto-attack (7-13s for P1, 10-16s for P2); subsequent attacks wait min 15s!
+      cooldownTimer: (owner.slot === 1 ? 7 : 10) + Math.random() * 6,
+      hasDealtDamage: false,
+      hasFiredProjectile: false,
+      spinAngle: 0,
+    };
+  }
+
+  private startMascotAttack(m: MascotRuntime, opp: FighterRuntime) {
+    m.attacksRemaining = Math.max(0, m.attacksRemaining - 1);
+    // Minimum 15s cooldown between attacks so the 3 attacks spread naturally across the round!
+    m.cooldownTimer = 15 + Math.random() * 7;
+    m.hasDealtDamage = false;
+    m.hasFiredProjectile = false;
+    m.facing = opp.x >= m.x ? 1 : -1;
+    m.spinAngle = 0;
+
+    if (m.kind === 'lucas') {
+      // Galo de um Olho Só: fast sprint forward to peck with POW!
+      m.phase = 'dash_out';
+      m.stateAnim = 'walk';
+      m.vx = m.facing * 290;
+      m.vy = 0;
+      m.phaseTimer = 0.62;
+      retroAudio.playMascotRoosterCrow();
+    } else if (m.kind === 'paulo') {
+      // Mini Policial Civil: holds position, draws pistol, fires 1 quick BANG! shot
+      m.phase = 'attack_pose';
+      m.stateAnim = 'attack';
+      m.vx = 0;
+      m.vy = 0;
+      m.phaseTimer = 0.42;
+    } else if (m.kind === 'vinicius') {
+      // Pinguim: wing throw launching a pixel snowball
+      m.phase = 'attack_pose';
+      m.stateAnim = 'attack';
+      m.vx = 0;
+      m.vy = 0;
+      m.phaseTimer = 0.44;
+    } else if (m.kind === 'samuel') {
+      // Mini CR7: runs slightly forward with the ball, fires a powerful shot, then celebrates SIUUU!
+      m.phase = 'dash_out';
+      m.stateAnim = 'walk';
+      m.vx = m.facing * 175;
+      m.vy = 0;
+      m.phaseTimer = 0.24;
+    } else if (m.kind === 'michael') {
+      // Halter Vivo: leaps spinning forward like a living iron boomerang!
+      m.phase = 'dash_out';
+      m.stateAnim = 'attack';
+      m.vx = m.facing * 275;
+      m.vy = -135;
+      m.phaseTimer = 0.65;
+      retroAudio.playMascotDumbbellSpin();
+    }
+  }
+
+  private updateMascots(dt: number, canAttack: boolean) {
+    for (const m of this.mascots) {
+      const owner = m.ownerSlot === 1 ? this.p1 : this.p2;
+      const opp = m.ownerSlot === 1 ? this.p2 : this.p1;
+      m.animTime += dt;
+
+      const followTargetX = Math.max(
+        STAGE_LEFT - 18,
+        Math.min(STAGE_RIGHT + 18, owner.x - owner.facing * 36)
+      );
+
+      // Round victory celebration beside the winning fighter!
+      if (owner.state === 'victory') {
+        m.phase = 'victory';
+        m.facing = owner.facing;
+        m.spinAngle = 0;
+        m.y = GROUND_Y;
+        const celebX = Math.max(
+          STAGE_LEFT - 18,
+          Math.min(STAGE_RIGHT + 18, owner.x - owner.facing * 32)
+        );
+        m.x += (celebX - m.x) * Math.min(1, dt * 8);
+        m.stateAnim = Math.floor(m.animTime * 4) % 2 === 0 ? 'retreat' : 'idle';
+        if (Math.random() < 0.08) {
+          this.spawnParticle(
+            m.x + (Math.random() - 0.5) * 20,
+            m.y - 36,
+            (Math.random() - 0.5) * 28,
+            -45 - Math.random() * 35,
+            '#fde047',
+            2,
+            0.4,
+            90
+          );
+        }
+        continue;
+      }
+
+      if (m.phase === 'follow') {
+        const prevX = m.x;
+        const lerpAlpha = 1 - Math.pow(1 - 0.085, dt * 60);
+        m.x += (followTargetX - m.x) * lerpAlpha;
+        m.y = GROUND_Y;
+        m.vx = 0;
+        m.vy = 0;
+        m.spinAngle = 0;
+        m.facing = owner.facing;
+
+        const dxMove = m.x - prevX;
+        if (dxMove * owner.facing < -0.22) {
+          m.stateAnim = 'retreat';
+        } else if (Math.abs(dxMove) > 0.22 || owner.state === 'walk') {
+          m.stateAnim = 'walk';
+        } else {
+          m.stateAnim = 'idle';
+        }
+
+        if (
+          canAttack &&
+          m.attacksRemaining > 0 &&
+          owner.hp > 0 &&
+          opp.hp > 0 &&
+          owner.state !== 'ko' &&
+          opp.state !== 'ko'
+        ) {
+          m.cooldownTimer -= dt;
+          const distToOpp = Math.abs(opp.x - m.x);
+          const isRanged = m.kind === 'paulo' || m.kind === 'vinicius' || m.kind === 'samuel';
+          const inRange = isRanged ? distToOpp < 290 : distToOpp < 200;
+          if (m.cooldownTimer <= 0 && (inRange || m.cooldownTimer <= -3.5)) {
+            this.startMascotAttack(m, opp);
+          }
+        }
+        continue;
+      }
+
+      if (m.phase === 'dash_out') {
+        m.phaseTimer -= dt;
+        m.x += m.vx * dt;
+        m.y += m.vy * dt;
+        if (m.y < GROUND_Y) {
+          m.vy += 640 * dt;
+        } else {
+          m.y = GROUND_Y;
+          m.vy = 0;
+        }
+        m.x = Math.max(STAGE_LEFT - 14, Math.min(STAGE_RIGHT + 14, m.x));
+
+        if (m.kind === 'lucas') {
+          m.stateAnim = 'walk';
+          if (Math.abs(opp.x - m.x) < 34 || m.phaseTimer <= 0) {
+            m.phase = 'attack_pose';
+            m.stateAnim = 'attack';
+            m.vx = 0;
+            m.vy = 0;
+            m.y = GROUND_Y;
+            m.phaseTimer = 0.34;
+          }
+        } else if (m.kind === 'samuel') {
+          m.stateAnim = 'walk';
+          if (m.phaseTimer <= 0) {
+            m.phase = 'attack_pose';
+            m.stateAnim = 'attack';
+            m.vx = 0;
+            m.phaseTimer = 0.28;
+          }
+        } else if (m.kind === 'michael') {
+          m.stateAnim = 'attack';
+          m.spinAngle += m.facing * dt * 24;
+          const box = { x: m.x - 18, y: m.y - 36, w: 36, h: 36 };
+          const hitOpp = !m.hasDealtDamage && this.boxesOverlap(box, this.getHurtbox(opp));
+          if (hitOpp) {
+            m.hasDealtDamage = true;
+            retroAudio.playMascotMetalClang();
+            this.spawnBurst(m.x, m.y - 24, '#cbd5e1', 12);
+            this.applyHit(owner, opp, MASCOT_DAMAGE, 140, 'CLANG!', false, false, undefined, false, false);
+            m.phase = 'return';
+            m.stateAnim = 'retreat';
+            m.vy = -145;
+            m.phaseTimer = 0.8;
+          } else if (m.phaseTimer <= 0) {
+            m.phase = 'return';
+            m.stateAnim = 'retreat';
+            m.vy = -125;
+            m.phaseTimer = 0.8;
+          }
+        }
+        continue;
+      }
+
+      if (m.phase === 'attack_pose') {
+        m.phaseTimer -= dt;
+        m.stateAnim = 'attack';
+
+        if (m.kind === 'lucas') {
+          if (!m.hasDealtDamage && m.phaseTimer <= 0.26) {
+            m.hasDealtDamage = true;
+            retroAudio.playMascotRoosterPeck();
+            this.spawnBurst(m.x + m.facing * 20, m.y - 24, '#f97316', 10);
+            if (Math.abs(opp.x - m.x) < 64 && GROUND_Y - opp.y < 58) {
+              this.applyHit(owner, opp, MASCOT_DAMAGE, 132, 'POW!', false, false, undefined, false, false);
+            } else {
+              this.spawnPopup('POW!', m.x + m.facing * 18, m.y - 42, '#fde047', '#7f1d1d', 0.85);
+            }
+          }
+          if (m.phaseTimer <= 0) {
+            m.phase = 'return';
+            m.stateAnim = 'retreat';
+            m.phaseTimer = 0.85;
+          }
+        } else if (m.kind === 'paulo') {
+          if (!m.hasFiredProjectile && m.phaseTimer <= 0.3) {
+            m.hasFiredProjectile = true;
+            retroAudio.playMascotPoliceShot();
+            const muzzleX = m.x + m.facing * 22;
+            const muzzleY = GROUND_Y - 23;
+            this.spawnBurst(muzzleX, muzzleY, '#fde047', 7);
+            this.spawnPopup('BANG!', muzzleX, muzzleY - 18, '#fde047', '#0f172a', 0.82);
+            this.projectiles.push({
+              id: this.nextId++,
+              ownerSlot: m.ownerSlot,
+              kind: 'mascot_bullet',
+              x: muzzleX,
+              y: muzzleY,
+              vx: m.facing * 400,
+              vy: 0,
+              width: 14,
+              height: 10,
+              damage: MASCOT_DAMAGE,
+              facing: m.facing,
+              rotation: 0,
+              life: 1.8,
+              active: true,
+              hitAlready: false,
+            });
+          }
+          if (m.phaseTimer <= 0) {
+            m.phase = 'follow';
+          }
+        } else if (m.kind === 'vinicius') {
+          if (!m.hasFiredProjectile && m.phaseTimer <= 0.3) {
+            m.hasFiredProjectile = true;
+            retroAudio.playMascotSnowballThrow();
+            const throwX = m.x + m.facing * 18;
+            const throwY = GROUND_Y - 24;
+            this.spawnBurst(throwX, throwY, '#bae6fd', 6);
+            this.projectiles.push({
+              id: this.nextId++,
+              ownerSlot: m.ownerSlot,
+              kind: 'mascot_snowball',
+              x: throwX,
+              y: throwY,
+              vx: m.facing * 270,
+              vy: -62,
+              width: 16,
+              height: 16,
+              damage: MASCOT_DAMAGE,
+              facing: m.facing,
+              rotation: 0,
+              life: 2.0,
+              active: true,
+              hitAlready: false,
+            });
+          }
+          if (m.phaseTimer <= 0) {
+            m.phase = 'follow';
+          }
+        } else if (m.kind === 'samuel') {
+          if (!m.hasFiredProjectile && m.phaseTimer <= 0.18) {
+            m.hasFiredProjectile = true;
+            retroAudio.playMascotSoccerKick();
+            const ballX = m.x + m.facing * 20;
+            const ballY = GROUND_Y - 16;
+            this.spawnBurst(ballX, ballY, '#ffffff', 8);
+            this.projectiles.push({
+              id: this.nextId++,
+              ownerSlot: m.ownerSlot,
+              kind: 'mascot_soccer_ball',
+              x: ballX,
+              y: ballY,
+              vx: m.facing * 335,
+              vy: 0,
+              width: 16,
+              height: 16,
+              damage: MASCOT_DAMAGE,
+              facing: m.facing,
+              rotation: 0,
+              life: 2.0,
+              active: true,
+              hitAlready: false,
+            });
+          }
+          if (m.phaseTimer <= 0) {
+            // Iconic "SIUUU!" quick celebration pose before jogging back!
+            m.phase = 'celebrate_pose';
+            m.stateAnim = 'retreat';
+            m.vy = -105;
+            m.phaseTimer = 0.48;
+            retroAudio.playMascotSiuuu();
+            this.spawnPopup('SIUUU!', m.x, m.y - 46, '#fde047', '#991b1b', 0.92);
+          }
+        }
+        continue;
+      }
+
+      if (m.phase === 'celebrate_pose') {
+        m.phaseTimer -= dt;
+        m.stateAnim = 'retreat';
+        m.y += m.vy * dt;
+        if (m.y < GROUND_Y) {
+          m.vy += 600 * dt;
+        } else {
+          m.y = GROUND_Y;
+          m.vy = 0;
+        }
+        if (m.phaseTimer <= 0) {
+          m.phase = 'return';
+          m.phaseTimer = 0.75;
+        }
+        continue;
+      }
+
+      if (m.phase === 'return') {
+        m.phaseTimer -= dt;
+        m.stateAnim = 'retreat';
+        m.spinAngle = 0;
+        const dx = followTargetX - m.x;
+        const speed = 250;
+        if (Math.abs(dx) <= speed * dt + 6) {
+          m.x = followTargetX;
+        } else {
+          m.x += Math.sign(dx) * speed * dt;
+        }
+        m.y += m.vy * dt;
+        if (m.y < GROUND_Y) {
+          m.vy += 680 * dt;
+        } else {
+          m.y = GROUND_Y;
+          m.vy = 0;
+        }
+        m.facing = owner.facing;
+        if ((Math.abs(followTargetX - m.x) < 10 && m.y >= GROUND_Y - 2) || m.phaseTimer <= 0) {
+          m.y = GROUND_Y;
+          m.vy = 0;
+          m.phase = 'follow';
+        }
+      }
+    }
+  }
+
   /**
    * Adds Special meter energy and triggers an immediate 8-bit "SPECIAL READY!" alert chime
    * + golden sparkle burst the exact moment Player 1's bar hits 100%!
@@ -2368,6 +2830,13 @@ export class FightEngine {
     // 1.5 Background Detail: Carro do Ovo cruising slowly behind the fighters (no collision!)
     if (this.eggCar?.active) {
       drawEggCar(ctx, this.eggCar);
+    }
+
+    // 1.8 Companion Mascots following behind their fighter's heel (drawn behind fighters so they never cover combat!)
+    for (const m of this.mascots) {
+      if (m.phase === 'follow' || m.phase === 'victory') {
+        drawMascot(ctx, m);
+      }
     }
 
     // 2 & 3. SUPER FLASH 400ms Dramatic Spotlight OR Standard Fighter Render
@@ -2441,12 +2910,17 @@ export class FightEngine {
       }
     }
 
-    // 4. Assists (Lula Assist & Vinicius ONDA PEIXE Wave)
+    // 4. Assists (Lula Assist & Vinicius ONDA PEIXE Wave) + Actively Attacking Mascots
     for (const a of this.assists) {
       if (a.kind === 'fish_wave') {
         drawFishWaveAssist(ctx, a);
       } else {
         drawLulaAssist(ctx, a);
+      }
+    }
+    for (const m of this.mascots) {
+      if (m.phase !== 'follow' && m.phase !== 'victory') {
+        drawMascot(ctx, m);
       }
     }
 
@@ -2478,6 +2952,9 @@ export class FightEngine {
   }
 
   public getHudSnapshot(): HudSnapshot {
+    const p1Mascot = this.mascots.find((m) => m.ownerSlot === 1);
+    const p2Mascot = this.mascots.find((m) => m.ownerSlot === 2);
+
     return {
       phase: this.phase,
       round: this.round,
@@ -2502,6 +2979,15 @@ export class FightEngine {
         redStarShirt: this.p1.redStarShirtActive,
         wins: this.p1.wins,
         combo: this.p1.comboCount,
+        mascot: p1Mascot
+          ? {
+              kind: p1Mascot.kind,
+              name: p1Mascot.name,
+              attacksRemaining: p1Mascot.attacksRemaining,
+              maxAttacks: p1Mascot.maxAttacks,
+              attacking: p1Mascot.phase !== 'follow' && p1Mascot.phase !== 'victory',
+            }
+          : undefined,
       },
       p2: {
         id: this.p2.id,
@@ -2517,6 +3003,15 @@ export class FightEngine {
         isBoss: Boolean(this.p2.config.isBoss),
         wins: this.p2.wins,
         combo: this.p2.comboCount,
+        mascot: p2Mascot
+          ? {
+              kind: p2Mascot.kind,
+              name: p2Mascot.name,
+              attacksRemaining: p2Mascot.attacksRemaining,
+              maxAttacks: p2Mascot.maxAttacks,
+              attacking: p2Mascot.phase !== 'follow' && p2Mascot.phase !== 'victory',
+            }
+          : undefined,
       },
       winnerSlot: this.winnerSlot,
       matchStats:

@@ -7,6 +7,7 @@ import {
   EggCar,
   FighterId,
   FighterRuntime,
+  MascotRuntime,
   Particle,
   Projectile,
 } from './types';
@@ -807,6 +808,36 @@ export function drawProjectile(ctx: CanvasRenderingContext2D, proj: Projectile) 
       px(ctx, -r + 2, -r + 3, 4, 4, '#083344');
       px(ctx, 2, -r + 3, 4, 4, '#083344');
     }
+  } else if (proj.kind === 'mascot_bullet') {
+    if (proj.facing === -1) ctx.scale(-1, 1);
+    // Bright pixel muzzle tracer streak + brass 8-bit bullet
+    px(ctx, -18, -2, 14, 4, 'rgba(254, 240, 138, 0.55)');
+    px(ctx, -11, -1, 10, 2, '#ffffff');
+    px(ctx, -4, -3, 10, 6, '#0f172a');
+    px(ctx, -3, -2, 8, 4, '#f59e0b');
+    px(ctx, 1, -2, 4, 2, '#fef08a');
+  } else if (proj.kind === 'mascot_snowball') {
+    // Frosty icy aura + crisp pixel snowball
+    ctx.fillStyle = 'rgba(125, 211, 252, 0.35)';
+    ctx.beginPath();
+    ctx.arc(0, 0, 10, 0, Math.PI * 2);
+    ctx.fill();
+    px(ctx, -6, -6, 12, 12, '#0f172a');
+    px(ctx, -5, -5, 10, 10, '#bae6fd');
+    px(ctx, -5, -5, 8, 8, '#ffffff');
+    px(ctx, -3, -3, 3, 3, '#e0f2fe');
+    px(ctx, 2, 2, 3, 3, '#38bdf8');
+  } else if (proj.kind === 'mascot_soccer_ball') {
+    // Spinning classic black-and-white pixel soccer ball!
+    ctx.rotate(proj.rotation);
+    px(ctx, -7, -7, 14, 14, '#0f172a');
+    px(ctx, -6, -6, 12, 12, '#f8fafc');
+    px(ctx, -2, -2, 4, 4, '#0f172a');
+    px(ctx, -6, -2, 2, 4, '#0f172a');
+    px(ctx, 4, -2, 2, 4, '#0f172a');
+    px(ctx, -2, -6, 4, 2, '#0f172a');
+    px(ctx, -2, 4, 4, 2, '#0f172a');
+    px(ctx, -4, -4, 2, 2, '#cbd5e1');
   }
 
   ctx.restore();
@@ -1299,4 +1330,90 @@ export function drawEffects(
     ctx.fillText(pop.text, 0, 0);
     ctx.restore();
   }
+}
+
+/**
+ * Draws an always-on-screen Companion Mascot (~50% fighter height) behind its fighter's heel
+ * or performing its exclusive automatic attack / victory celebration!
+ */
+export function drawMascot(ctx: CanvasRenderingContext2D, mascot: MascotRuntime) {
+  const groundDist = Math.max(0, GROUND_Y - mascot.y);
+  const shadowScale = Math.max(0.42, 1 - groundDist / 160);
+
+  // Crisp oval shadow on Rua Lambari asphalt
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
+  ctx.beginPath();
+  ctx.ellipse(
+    Math.round(mascot.x),
+    Math.round(GROUND_Y + 2),
+    Math.round(14 * shadowScale),
+    Math.round(3.5 * shadowScale),
+    0,
+    0,
+    Math.PI * 2
+  );
+  ctx.fill();
+
+  let bobY = 0;
+  if (mascot.phase === 'victory') {
+    bobY = -Math.abs(Math.sin(mascot.animTime * 9.5)) * 10;
+  } else if (mascot.stateAnim === 'walk' || mascot.phase === 'dash_out' || mascot.phase === 'return') {
+    bobY = -Math.abs(Math.sin(mascot.animTime * 16)) * 3.5;
+  } else if (mascot.stateAnim === 'idle') {
+    bobY = Math.sin(mascot.animTime * 5.5) * 1.1;
+  }
+
+  const sheet = spriteManager.getMascotsSheet();
+  const frames = sheet?.byFighter[mascot.kind];
+  const frame = frames?.[mascot.stateAnim] || frames?.idle;
+
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  ctx.translate(Math.round(mascot.x), Math.round(mascot.y + bobY));
+
+  const isSpinningDumbbell = mascot.kind === 'michael' && mascot.phase === 'dash_out';
+  if (isSpinningDumbbell) {
+    ctx.translate(0, -18);
+    ctx.rotate(mascot.spinAngle);
+  }
+
+  if (mascot.facing === -1 && !isSpinningDumbbell) {
+    ctx.scale(-1, 1);
+  }
+
+  if (sheet && frame && frames) {
+    // Target ~50% of fighter height (~43px tall compared to 86px fighter sprites!)
+    const targetIdleH = mascot.kind === 'michael' ? 35 : 44;
+    const baseScale = targetIdleH / Math.max(1, frames.idle.h);
+    const drawW = Math.round(frame.w * baseScale);
+    const drawH = Math.round(frame.h * baseScale);
+    const dy = isSpinningDumbbell ? -Math.round(drawH / 2) : -drawH + 2;
+
+    ctx.drawImage(
+      sheet.canvas,
+      frame.x,
+      frame.y,
+      frame.w,
+      frame.h,
+      -Math.round(drawW / 2),
+      dy,
+      drawW,
+      drawH
+    );
+  } else {
+    // Crisp 8-bit procedural fallback while mascot sheet decodes
+    const bodyColors: Record<MascotRuntime['kind'], string> = {
+      lucas: '#ea580c',
+      paulo: '#1e293b',
+      vinicius: '#0f172a',
+      samuel: '#dc2626',
+      michael: '#64748b',
+    };
+    const yOff = isSpinningDumbbell ? -12 : -26;
+    px(ctx, -11, yOff, 22, 24, '#0f172a');
+    px(ctx, -9, yOff + 2, 18, 20, bodyColors[mascot.kind]);
+    px(ctx, 2, yOff + 5, 4, 4, '#ffffff');
+  }
+
+  ctx.restore();
 }

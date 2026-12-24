@@ -1,4 +1,4 @@
-import { FighterId } from './types';
+import { FighterId, MascotKind } from './types';
 
 export type AnimationRowKey =
   | 'idle'
@@ -43,6 +43,18 @@ export interface ProcessedLoiraSheet {
   fx: SpriteFrame[];
 }
 
+export interface MascotSpriteSet {
+  idle: SpriteFrame;
+  walk: SpriteFrame;
+  attack: SpriteFrame;
+  retreat: SpriteFrame;
+}
+
+export interface ProcessedMascotsSheet {
+  canvas: HTMLCanvasElement;
+  byFighter: Record<MascotKind, MascotSpriteSet>;
+}
+
 const SHEET_CONFIG: Record<
   Exclude<FighterId, 'loira'>,
   { url: string; expectedCounts: [number, number, number, number, number, number, number, number] }
@@ -72,6 +84,7 @@ const SHEET_CONFIG: Record<
 const STAGE_BG_URL = '/assets/stages/cenario_lambari.png?v=2';
 const UNO_SHEET_URL = '/assets/aistudio/Gemini_Generated_Image_0e11edee8c4731c7_3c92cd12.jpeg';
 const LOIRA_SHEET_URL = '/assets/aistudio/Gemini_Generated_Image_dcc0d7ee4152e88f_3a1f63c8.jpeg';
+const MASCOTS_SHEET_URL = '/assets/aistudio/Gemini_Generated_Image_f73d07dfbc71e55f_6c6db030.jpeg';
 
 const ROW_KEYS: AnimationRowKey[] = [
   'idle',
@@ -654,6 +667,109 @@ function sliceLoiraSheet(imgData: ImageData, w: number, h: number): {
   };
 }
 
+/**
+ * Slices the 5x4 Companion Mascots 8-bit sprite sheet:
+ * Row 0: lucas (Galo de um Olho Só)
+ * Row 1: paulo (Mini Policial Civil)
+ * Row 2: vinicius (Pinguim)
+ * Row 3: samuel (Mini Cristiano Ronaldo)
+ * Row 4: michael (Halter Vivo)
+ * Columns: PARADO (idle), ANDANDO (walk), ATAQUE (attack), RECUO (retreat)
+ */
+function sliceMascotsSheet(
+  imgData: ImageData,
+  w: number,
+  h: number
+): Record<MascotKind, MascotSpriteSet> {
+  const data = imgData.data;
+  const isOpaque = (x: number, y: number): boolean => data[(y * w + x) * 4 + 3] > 28;
+
+  const startX = Math.floor(w * 0.215);
+  const startY = Math.floor(h * 0.175);
+
+  const rowCounts = new Int32Array(h);
+  for (let y = startY; y < h; y++) {
+    let c = 0;
+    for (let x = startX; x < w; x += 2) {
+      if (isOpaque(x, y)) c++;
+    }
+    rowCounts[y] = c;
+  }
+
+  const rawRows: Array<[number, number]> = [];
+  let inRow = false;
+  let r0 = 0;
+  let emptyGap = 0;
+  for (let y = startY; y < h; y++) {
+    if (rowCounts[y] > 2) {
+      if (!inRow) {
+        inRow = true;
+        r0 = y;
+      }
+      emptyGap = 0;
+    } else if (inRow) {
+      emptyGap++;
+      if (emptyGap > 5) {
+        const r1 = y - emptyGap;
+        if (r1 - r0 > 24) rawRows.push([r0, r1]);
+        inRow = false;
+      }
+    }
+  }
+  if (inRow && h - 1 - r0 > 24) rawRows.push([r0, h - 1]);
+
+  const fallbackBands: Array<[number, number]> = [
+    [Math.floor(h * 0.185), Math.floor(h * 0.34)],
+    [Math.floor(h * 0.345), Math.floor(h * 0.505)],
+    [Math.floor(h * 0.51), Math.floor(h * 0.655)],
+    [Math.floor(h * 0.66), Math.floor(h * 0.83)],
+    [Math.floor(h * 0.835), Math.floor(h * 0.985)],
+  ];
+
+  const tightCrop = (y0: number, y1: number, x0: number, x1: number): SpriteFrame => {
+    let minX = x1;
+    let maxX = x0;
+    let minY = y1;
+    let maxY = y0;
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        if (isOpaque(x, y)) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (maxX < minX || maxY < minY) {
+      return { x: x0, y: y0, w: Math.max(1, x1 - x0 + 1), h: Math.max(1, y1 - y0 + 1) };
+    }
+    return { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 };
+  };
+
+  const order: MascotKind[] = ['lucas', 'paulo', 'vinicius', 'samuel', 'michael'];
+  const colBands: Array<[number, number]> = [
+    [Math.floor(w * 0.215), Math.floor(w * 0.382)],
+    [Math.floor(w * 0.382), Math.floor(w * 0.552)],
+    [Math.floor(w * 0.552), Math.floor(w * 0.75)],
+    [Math.floor(w * 0.752), Math.floor(w * 0.985)],
+  ];
+
+  const byFighter = {} as Record<MascotKind, MascotSpriteSet>;
+  order.forEach((kind, rIdx) => {
+    const [y0, y1] = rawRows[rIdx] ?? fallbackBands[rIdx];
+    const idle = tightCrop(y0, y1, colBands[0][0], colBands[0][1]);
+    const walk = tightCrop(y0, y1, colBands[1][0], colBands[1][1]);
+    const attack = tightCrop(y0, y1, colBands[2][0], colBands[2][1]);
+    // For Michael's Halter Vivo, crop the right-hand landed flexing figure cleanly in col 3!
+    const retreatX0 = kind === 'michael' ? Math.floor(w * 0.85) : colBands[3][0];
+    const retreat = tightCrop(y0, y1, retreatX0, colBands[3][1]);
+    byFighter[kind] = { idle, walk, attack, retreat };
+  });
+
+  return byFighter;
+}
+
 class SpriteSheetManager {
   private cache = new Map<FighterId, ProcessedFighterSheet>();
   private loading = new Map<FighterId, Promise<ProcessedFighterSheet | null>>();
@@ -663,6 +779,8 @@ class SpriteSheetManager {
   private unoSheetLoading: Promise<ProcessedUnoSheet | null> | null = null;
   private loiraSheet: ProcessedLoiraSheet | null = null;
   private loiraSheetLoading: Promise<ProcessedLoiraSheet | null> | null = null;
+  private mascotsSheet: ProcessedMascotsSheet | null = null;
+  private mascotsSheetLoading: Promise<ProcessedMascotsSheet | null> | null = null;
   private listeners = new Set<() => void>();
 
   public subscribe(fn: () => void): () => void {
@@ -813,6 +931,54 @@ class SpriteSheetManager {
     return this.loiraSheetLoading;
   }
 
+  public getMascotsSheet(): ProcessedMascotsSheet | null {
+    if (this.mascotsSheet) return this.mascotsSheet;
+    if (!this.mascotsSheetLoading) {
+      void this.loadMascotsSheet();
+    }
+    return null;
+  }
+
+  public loadMascotsSheet(): Promise<ProcessedMascotsSheet | null> {
+    if (this.mascotsSheet) return Promise.resolve(this.mascotsSheet);
+    if (this.mascotsSheetLoading) return this.mascotsSheetLoading;
+
+    this.mascotsSheetLoading = new Promise<ProcessedMascotsSheet | null>((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const w = 1152;
+          const h = Math.round((img.naturalHeight / Math.max(1, img.naturalWidth)) * w) || 864;
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          if (!ctx) {
+            resolve(null);
+            return;
+          }
+          ctx.imageSmoothingEnabled = false;
+          ctx.clearRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+
+          // Exterior BFS flood-fill preserves white penguin belly, snowball, soccer ball, and eyes!
+          const imgData = removeWhiteBackground(ctx, w, h, 232);
+          const byFighter = sliceMascotsSheet(imgData, w, h);
+
+          this.mascotsSheet = { canvas, byFighter };
+          this.notify();
+          resolve(this.mascotsSheet);
+        } catch {
+          resolve(null);
+        }
+      };
+      img.onerror = () => resolve(null);
+      img.src = MASCOTS_SHEET_URL;
+    });
+
+    return this.mascotsSheetLoading;
+  }
+
   public preloadAll(): Promise<void> {
     const ids: FighterId[] = ['lucas', 'vinicius', 'samuel', 'paulo', 'michael'];
     return Promise.all([
@@ -820,6 +986,7 @@ class SpriteSheetManager {
       this.loadStageBackground(),
       this.loadUnoSheet(),
       this.loadLoiraSheet(),
+      this.loadMascotsSheet(),
     ]).then(() => undefined);
   }
 
